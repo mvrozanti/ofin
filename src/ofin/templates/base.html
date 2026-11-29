@@ -45,6 +45,15 @@
   {% if not can_write() %}<span class="muted">· somente leitura (entre para editar)</span>{% endif %}
 </div>
 
+{% set coverage_lines = coverage_notice() %}
+{% if coverage_lines %}
+<div class="readonly-banner coverage-banner">
+  <span class="badge warn">mês incompleto</span>
+  <span>os totais destes meses estão abaixo do real —</span>
+  {% for line in coverage_lines %}<span class="coverage-line">{{ line }}</span>{% endfor %}
+</div>
+{% endif %}
+
 <main>
 {% block body %}{% endblock %}
 </main>

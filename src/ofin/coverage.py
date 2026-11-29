@@ -111,6 +111,66 @@ def render(coverage: list[MonthCoverage], pending: list[str]) -> str:
     return "\n".join(lines)
 
 
+CARD_GAP = {
+    ("fatura_mes", "fatura_seguinte"): "sem dados do cartão",
+    ("fatura_mes",): "falta a fatura que fecha em {this}: gastos no cartão até ~12/{mm} não aparecem",
+    ("fatura_seguinte",): "falta a fatura que fecha em {next}: gastos no cartão a partir de ~13/{mm} não aparecem",
+}
+
+
+def _reason(c: MonthCoverage) -> str:
+    card = tuple(k for k in c.kinds if k != "extrato")
+    parts = ["falta o extrato"] if "extrato" in c.kinds else []
+    if card:
+        parts.append(
+            CARD_GAP[card].format(this=fmt_month(c.month), next=fmt_month(next_month(c.month)), mm=f"{c.month[1]:02d}")
+        )
+    return "; ".join(parts)
+
+
+def _overlaps(m: Month, date_from: date | None, date_to: date | None) -> bool:
+    start = date(m[0], m[1], 1)
+    return (date_from is None or month_end(m) >= date_from) and (date_to is None or start <= date_to)
+
+
+def notice_lines(incomplete: list[MonthCoverage], date_from: date | None, date_to: date | None) -> list[str]:
+    shown = [c for c in incomplete if not c.complete and _overlaps(c.month, date_from, date_to)]
+    runs: list[list[MonthCoverage]] = []
+    for c in shown:
+        if runs and runs[-1][-1].kinds == c.kinds and next_month(runs[-1][-1].month) == c.month and len(c.kinds) == 2:
+            runs[-1].append(c)
+        else:
+            runs.append([c])
+    lines = []
+    for run in runs:
+        first, last = run[0], run[-1]
+        if first is last:
+            lines.append(f"{fmt_month(first.month)}: {_reason(first)}")
+        else:
+            lines.append(f"{fmt_month(first.month)} → {fmt_month(last.month)} ({len(run)} meses): {_reason(first)}")
+    return lines
+
+
+def month_reason(incomplete: list[MonthCoverage], month: str) -> str | None:
+    for c in incomplete:
+        if fmt_month(c.month) == month and not c.complete:
+            return _reason(c)
+    return None
+
+
+async def incomplete_months(s: AsyncSession) -> list[MonthCoverage]:
+    rows = (
+        await s.execute(
+            select(Document.document_type, Document.period_year, Document.period_month).where(
+                Document.period_year.is_not(None), Document.period_month.is_not(None)
+            )
+        )
+    ).all()
+    extratos = {(y, m) for t, y, m in rows if t == "extrato"}
+    faturas = {(y, m) for t, y, m in rows if t == "fatura"}
+    return [c for c in month_coverage(extratos, faturas) if not c.complete]
+
+
 async def coverage_report(s: AsyncSession, today: date | None = None) -> str:
     rows = (
         await s.execute(

@@ -80,6 +80,27 @@ def auth_user(ctx):
     return getattr(req.state, "auth", None)
 
 
+@pass_context
+def coverage_notice(ctx) -> list[str]:
+    from .coverage import notice_lines
+
+    req = ctx.get("request")
+    cov = getattr(req.state, "coverage", None) if req is not None else None
+    if not cov:
+        return []
+    f = ctx.get("filter")
+    return notice_lines(cov, getattr(f, "date_from", None), getattr(f, "date_to", None))
+
+
+@pass_context
+def month_incomplete(ctx, month: str) -> str | None:
+    from .coverage import month_reason
+
+    req = ctx.get("request")
+    cov = getattr(req.state, "coverage", None) if req is not None else None
+    return month_reason(cov, month) if cov else None
+
+
 def register(templates) -> None:
     templates.env.filters["money"] = money_ctx
     templates.env.filters["money_raw"] = money_raw
@@ -90,3 +111,5 @@ def register(templates) -> None:
     templates.env.globals["auth_user"] = auth_user
     templates.env.globals["can_write"] = can_write
     templates.env.globals["mask_pessoa"] = mask_pessoa
+    templates.env.globals["coverage_notice"] = coverage_notice
+    templates.env.globals["month_incomplete"] = month_incomplete

@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import auth as auth_mod
 from .auth import AuthState, probe
 from .config import settings
+from .coverage import incomplete_months
 from .db import engine, session
 from .models import Base
 from .parsers.categorize_engine import apply_rules_to_all
@@ -77,6 +78,18 @@ async def read_only_guard(request: Request, call_next):
                 {"error": "read_only", "detail": "mutations require authentication on this instance"},
                 status_code=403,
             )
+    return await call_next(request)
+
+
+_COVERAGE_SKIP = ("/static/", "/api/", "/healthz", "/webhook/", "/readonly", "/login", "/logout", "/whoami")
+
+
+@app.middleware("http")
+async def coverage_mw(request: Request, call_next):
+    request.state.coverage = []
+    if request.method == "GET" and not request.url.path.startswith(_COVERAGE_SKIP):
+        async with session() as s:
+            request.state.coverage = await incomplete_months(s)
     return await call_next(request)
 
 

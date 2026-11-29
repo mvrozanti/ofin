@@ -19,7 +19,8 @@
   <tbody>
   {% for p in series %}
     <tr data-drill="/transactions" data-filter='{"preset": "custom", "from": "{{ p.month }}-01", "to": "{{ p.month_end }}"}'>
-      <td class="mono">{{ p.month }}</td>
+      {% set gap = month_incomplete(p.month) %}
+      <td class="mono">{{ p.month }}{% if gap %} <span class="badge warn" title="{{ gap }}">incompleto</span>{% endif %}</td>
       <td class="r mono pos">{{ p.income | money }}</td>
       <td class="r mono neg">{{ p.spend | money }}</td>
       <td class="r mono {{ 'pos' if p.saved >= 0 else 'neg' }}">{{ p.saved | money }}</td>
