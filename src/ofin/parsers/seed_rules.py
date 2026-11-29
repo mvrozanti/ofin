@@ -206,12 +206,13 @@ DEFAULT_RULES: list[tuple] = [
 
     # Fatura fallbacks
     ("contains", "pagamento deb auto", "CREDIT", "credit", "internal", "pagamento_fatura", True, 10),
+    ("startswith", "iof repasse", "CREDIT", None, "taxas", "iof", False, 10),
     ("contains", "google", "CREDIT", "debit", "assinatura", "google", False, 105),
     ("contains", "dl*", "CREDIT", "debit", "compra_online", "dlocal", False, 110),
 ]
 
 
-SEED_VERSION = 12
+SEED_VERSION = 13
 
 SEED_MIGRATIONS: dict[int, list[tuple]] = {
     2: [
@@ -323,6 +324,9 @@ SEED_MIGRATIONS: dict[int, list[tuple]] = {
         # DEVOLUCAO SALDO CREDOR = banco zerando saldo credor da fatura (espelho
         # de pagamento a maior). Lançamento positivo no cartão, mas interno.
         ("add", ("startswith", "devolucao saldo credor", "CREDIT", None, "internal", "devolucao_saldo_credor", True, 15)),
+    ],
+    13: [
+        ("add", ("startswith", "iof repasse", "CREDIT", None, "taxas", "iof", False, 10)),
     ],
 }
 

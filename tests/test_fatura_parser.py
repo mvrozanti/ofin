@@ -150,3 +150,36 @@ def test_zone_anchor_ignores_transaction_column():
 
     next_page_tx = _extract_candidates_in_row(next_page_row, 2)[0]
     assert not _in_any_zone(next_page_tx, zones)
+
+
+def test_value_split_into_fragments_is_rejoined():
+    row = [
+        w("14/09", 142.3, width=15.8),
+        w("IFD*BURGER", 169.7, width=36.5),
+        w("D", 246.5, width=4.0),
+        w("56,5", 324.0, width=10.8),
+        w("0", 335.8, width=3.4),
+        w("03/10", 361.0, width=15.0),
+        w("DEEPSEERWEA", 380.0, width=50.0),
+        w("439,64", 538.0, width=20.0),
+    ]
+    cands = _extract_candidates_in_row(row, 0)
+    assert [c.value for c in cands] == [Decimal("56.50"), Decimal("439.64")]
+
+
+def test_thousands_split_before_cents_is_rejoined():
+    row = [w("01/10", 142, width=15), w("LOJA", 170, width=16), w("2.347", 324, width=18), w(",22", 342.5, width=8)]
+    cands = _extract_candidates_in_row(row, 0)
+    assert [c.value for c in cands] == [Decimal("2347.22")]
+
+
+def test_digits_inside_merchant_name_are_not_glued_into_the_value():
+    row = [
+        w("21/09", 142, width=15),
+        w("IFD*5196067", 170, width=40),
+        w("8", 211, width=4),
+        w("KLEITON", 216, width=28),
+        w("37,97", 325, width=14),
+    ]
+    cands = _extract_candidates_in_row(row, 0)
+    assert [c.value for c in cands] == [Decimal("37.97")]

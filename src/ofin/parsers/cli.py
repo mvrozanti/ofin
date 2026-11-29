@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     commit = sub.add_parser("commit", help="parse + write to DB (requires DATABASE_URL)")
     commit.add_argument("directory")
 
+    sub.add_parser("coverage", help="which months are complete (requires DATABASE_URL)")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "ingest":
@@ -70,12 +72,41 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "commit":
-        from ..import_pdfs import import_directory
-        result = asyncio.run(import_directory(args.directory))
-        print(json.dumps(result.get("counts", {}), indent=2))
+        result, report = asyncio.run(_commit(args.directory))
+        counts = result.get("counts", {})
+        print(json.dumps(counts, indent=2))
+        for r in result.get("results", []):
+            name = Path(r.get("path") or "").name
+            if r.get("type") == "duplicate":
+                print(f"  duplicado (ignorado): {name} = {r['doc_type']} {r['period']} já importado de {r['kept']}")
+            elif r.get("type") == "conflict":
+                print(f"  CONFLITO (ignorado): {name} ≠ {r['doc_type']} {r['period']} de {r['kept']} — mesmo período, totais diferentes")
+            elif r.get("type") == "error":
+                print(f"  ERRO: {name}: {r.get('error')}")
+            elif r.get("warnings"):
+                print(f"  avisos: {name} ({r.get('type')}): {r['warnings']} — conferir /documents")
+        print()
+        print(report)
+        return 1 if counts.get("conflict") or counts.get("error") else 0
+
+    if args.cmd == "coverage":
+        print(asyncio.run(_coverage()))
         return 0
 
     return 2
+
+
+async def _coverage() -> str:
+    from ..coverage import coverage_report
+    from ..db import session
+    async with session() as s:
+        return await coverage_report(s)
+
+
+async def _commit(directory: str) -> tuple[dict, str]:
+    from ..import_pdfs import import_directory
+    result = await import_directory(directory)
+    return result, await _coverage()
 
 
 if __name__ == "__main__":

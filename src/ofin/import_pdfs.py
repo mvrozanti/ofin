@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Iterable
 
 import structlog
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text as sql_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db import session
 from .models import Account, Document, Item, ParseWarning, Transaction
-from .parsers.categorize_engine import classify_tx
+from .parsers.categorize_engine import classify_tx, tx_sign
 from .parsers.common import deterministic_tx_id, sha256_bytes
 from .parsers.extrato_itau_v1 import (
     ExtratoParseResult,
@@ -29,6 +29,18 @@ log = structlog.get_logger()
 ITEM_ID = "itau-pdf"
 ACCOUNT_CHECKING_ID = "itau-checking-17236-5"
 ACCOUNT_CREDIT_ID = "itau-credit-platinum-9132"
+
+IOF_DESCRIPTION = "IOF REPASSE INTERNACIONAL"
+
+STATEMENT_IDENTITY = {
+    "extrato": ("opening_balance", "closing_balance", "entradas_total", "saidas_total"),
+    "fatura": ("posting_date", "due_date", "previous_total", "current_charges", "total"),
+}
+
+PERIOD_UNIQUE_INDEX = (
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_period "
+    "ON documents (document_type, account_id, period_year, period_month)"
+)
 
 
 def _jsonable(v):
@@ -198,7 +210,7 @@ async def _extrato_to_tx_rows(s_db: AsyncSession, doc_id: str, account_id: str, 
         seen[key] = occ + 1
         tx_id = deterministic_tx_id(doc_id, t.when, t.raw_line, t.amount, occ)
         type_ = "CREDIT" if t.amount > 0 else "DEBIT"
-        sign = "credit" if t.amount > 0 else "debit"
+        sign = tx_sign("BANK", t.amount)
         mega, category, is_internal_eng, rule_id = await classify_tx(
             s_db, description=t.description, account_type="BANK", sign=sign,
         )
@@ -280,7 +292,7 @@ async def _fatura_to_tx_rows(s_db: AsyncSession, doc_id: str, account_id: str, r
         seen[key] = occ + 1
         tx_id = deterministic_tx_id(doc_id, t.when, t.raw_line, t.amount_brl, occ)
         type_ = "CREDIT" if t.amount_brl < 0 else "DEBIT"
-        sign = "credit" if t.amount_brl < 0 else "debit"
+        sign = tx_sign("CREDIT", t.amount_brl)
         mega, category, is_internal_eng, rule_id = await classify_tx(
             s_db,
             description=t.merchant,
@@ -329,7 +341,92 @@ async def _fatura_to_tx_rows(s_db: AsyncSession, doc_id: str, account_id: str, r
                 "rule_id": rule_id,
             }
         )
+    iof_row = await _iof_tx_row(s_db, doc_id, account_id, result)
+    if iof_row is not None:
+        rows.append(iof_row)
     return rows
+
+
+async def _iof_tx_row(s_db: AsyncSession, doc_id: str, account_id: str, result: FaturaParseResult) -> dict | None:
+    s = result.summary
+    iof = s.iof_repasse or Decimal(0)
+    if iof <= 0 or s.posting_date is None:
+        return None
+    raw_line = f"{IOF_DESCRIPTION} {s.posting_date.isoformat()} {iof}"
+    mega, category, is_internal_eng, rule_id = await classify_tx(
+        s_db, description=IOF_DESCRIPTION, account_type="CREDIT", sign=tx_sign("CREDIT", iof), is_international=True,
+    )
+    return {
+        "id": deterministic_tx_id(doc_id, s.posting_date, raw_line, iof, 0),
+        "account_id": account_id,
+        "amount": iof,
+        "balance": None,
+        "currency_code": "BRL",
+        "description": IOF_DESCRIPTION,
+        "description_raw": raw_line,
+        "type": "DEBIT",
+        "category": category,
+        "category_id": None,
+        "payment_data": None,
+        "credit_card_metadata": {"kind": "iof", "is_international": True},
+        "merchant": None,
+        "date": s.posting_date,
+        "raw": {
+            "posting_date": s.posting_date.isoformat(),
+            "is_internal": is_internal_eng,
+            "synthesized": "iof_repasse",
+        },
+        "document_id": doc_id,
+        "raw_line": raw_line,
+        "mega": mega,
+        "rule_id": rule_id,
+    }
+
+
+def _statement_identity(doc_type: str, summary: dict | None) -> tuple:
+    values = summary or {}
+    return tuple(
+        None if values.get(k) is None else str(_jsonable(values.get(k))) for k in STATEMENT_IDENTITY[doc_type]
+    )
+
+
+async def _period_clash(
+    s: AsyncSession,
+    *,
+    doc_id: str,
+    doc_type: str,
+    account_id: str,
+    period_year: int | None,
+    period_month: int | None,
+    summary: dict,
+    source_path: Path,
+) -> dict | None:
+    if period_year is None or period_month is None:
+        return None
+    existing = (
+        await s.execute(
+            select(Document).where(
+                Document.document_type == doc_type,
+                Document.account_id == account_id,
+                Document.period_year == period_year,
+                Document.period_month == period_month,
+                Document.id != doc_id,
+            )
+        )
+    ).scalars().first()
+    if existing is None:
+        return None
+    same = _statement_identity(doc_type, existing.summary) == _statement_identity(doc_type, summary)
+    return {
+        "doc_id": doc_id,
+        "type": "duplicate" if same else "conflict",
+        "doc_type": doc_type,
+        "period": f"{period_year:04d}-{period_month:02d}",
+        "path": str(source_path),
+        "kept": Path(existing.source_path).name,
+        "tx": 0,
+        "warnings": 0,
+    }
 
 
 def _extrato_summary_dict(result: ExtratoParseResult) -> dict:
@@ -398,6 +495,18 @@ async def import_pdf(s: AsyncSession, pdf_path: str | Path) -> dict:
         text = pdftotext_layout(pdf_path)
         result = _parse_extrato_text(text)
         warnings = validate_extrato(result)
+        clash = await _period_clash(
+            s,
+            doc_id=doc_id,
+            doc_type="extrato",
+            account_id=ACCOUNT_CHECKING_ID,
+            period_year=result.summary.period_year,
+            period_month=result.summary.period_month,
+            summary=_extrato_summary_dict(result),
+            source_path=p,
+        )
+        if clash is not None:
+            return clash
         await _ensure_account(
             s,
             ACCOUNT_CHECKING_ID,
@@ -426,12 +535,25 @@ async def import_pdf(s: AsyncSession, pdf_path: str | Path) -> dict:
         await _replace_warnings(s, doc_id, warnings)
         n = await _replace_doc_transactions(s, doc_id, tx_rows)
         await _update_account_balance_from_latest(s, ACCOUNT_CHECKING_ID)
-        return {"doc_id": doc_id, "type": "extrato", "tx": n, "warnings": len(warnings)}
+        return {"doc_id": doc_id, "type": "extrato", "path": str(p), "tx": n, "warnings": len(warnings)}
 
     if doc_type == "fatura":
         result = _parse_fatura_path(pdf_path)
         warnings = validate_fatura(result)
         text = pdftotext_layout(pdf_path)
+        posting = result.summary.posting_date
+        clash = await _period_clash(
+            s,
+            doc_id=doc_id,
+            doc_type="fatura",
+            account_id=ACCOUNT_CREDIT_ID,
+            period_year=posting.year if posting else None,
+            period_month=posting.month if posting else None,
+            summary=_fatura_summary_dict(result),
+            source_path=p,
+        )
+        if clash is not None:
+            return clash
         await _ensure_account(
             s,
             ACCOUNT_CREDIT_ID,
@@ -461,9 +583,9 @@ async def import_pdf(s: AsyncSession, pdf_path: str | Path) -> dict:
         tx_rows = await _fatura_to_tx_rows(s, doc_id, ACCOUNT_CREDIT_ID, result)
         await _replace_warnings(s, doc_id, warnings)
         n = await _replace_doc_transactions(s, doc_id, tx_rows)
-        return {"doc_id": doc_id, "type": "fatura", "tx": n, "warnings": len(warnings)}
+        return {"doc_id": doc_id, "type": "fatura", "path": str(p), "tx": n, "warnings": len(warnings)}
 
-    return {"doc_id": doc_id, "type": "unknown", "tx": 0, "warnings": 1}
+    return {"doc_id": doc_id, "type": "unknown", "path": str(p), "tx": 0, "warnings": 1}
 
 
 async def init_schema() -> None:
@@ -471,15 +593,18 @@ async def init_schema() -> None:
     from .models import Base
     async with engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(sql_text(PERIOD_UNIQUE_INDEX))
 
 
 async def import_directory(directory: str | Path) -> dict:
     await init_schema()
-    from .parsers.seed_rules import seed_default_rules
+    from .parsers.seed_rules import migrate_seed_rules, seed_default_rules
     async with session() as s:
         n = await seed_default_rules(s)
         if n:
             log.info("seeded_rules_cli", n=n)
+        if await migrate_seed_rules(s):
+            log.info("seed_migrated_cli")
     d = Path(directory)
     pdfs = sorted(d.glob("*.pdf"))
     results = []
@@ -493,7 +618,7 @@ async def import_directory(directory: str | Path) -> dict:
                 log.error("import_failed", path=str(pdf), err=str(e))
                 r = {"doc_id": None, "type": "error", "error": str(e), "path": str(pdf)}
             results.append(r)
-    counts = {"extrato": 0, "fatura": 0, "unknown": 0, "error": 0}
+    counts = {"extrato": 0, "fatura": 0, "duplicate": 0, "conflict": 0, "unknown": 0, "error": 0}
     for r in results:
         counts[r.get("type", "error")] = counts.get(r.get("type", "error"), 0) + 1
     return {"directory": str(d), "n": len(pdfs), "counts": counts, "results": results}

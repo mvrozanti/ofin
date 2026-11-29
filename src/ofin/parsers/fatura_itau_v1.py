@@ -148,11 +148,40 @@ class _TxCandidate:
 
 COLUMN_SPAN = 200.0
 
+NUM_FRAGMENT_RE = re.compile(r"^-?[\d.,]+$")
+FRAGMENT_GAP = 3.0
+MAX_FRAGMENTS = 3
+
+
+def _glue_numeric_fragments(row: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    i = 0
+    while i < len(row):
+        w = row[i]
+        merged = None
+        if NUM_FRAGMENT_RE.match(w["text"]) and not NUM_TOKEN_RE.match(w["text"]):
+            run = [w]
+            for nxt in row[i + 1 : i + MAX_FRAGMENTS]:
+                if not NUM_FRAGMENT_RE.match(nxt["text"]) or nxt["x0"] - run[-1]["x1"] > FRAGMENT_GAP:
+                    break
+                run.append(nxt)
+                joined = "".join(x["text"] for x in run)
+                if NUM_TOKEN_RE.match(joined):
+                    merged = ({**w, "text": joined, "x1": nxt["x1"]}, len(run))
+                    break
+        if merged is not None:
+            out.append(merged[0])
+            i += merged[1]
+            continue
+        out.append(w)
+        i += 1
+    return out
+
 
 def _extract_candidates_in_row(row: list[dict], row_idx: int) -> list[_TxCandidate]:
     out: list[_TxCandidate] = []
     current: _TxCandidate | None = None
-    for w in row:
+    for w in _glue_numeric_fragments(row):
         if DATE_TOKEN_RE.match(w["text"]):
             if current is not None and current.value_token is not None:
                 out.append(current)

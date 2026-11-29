@@ -18,4 +18,7 @@ echo "→ importando no container ofin (efêmero, herda DATABASE_URL do compose)
 ssh "$VPS" "cd /home/opc/ofin && docker compose run --rm -v $INBOX:/inbox:ro ofin \
   python -m ofin.parsers.cli commit /inbox"
 
+echo "→ auditoria do banco (duplicatas, cadeia de saldos, conciliação das faturas)"
+ssh "$VPS" "cd /home/opc/ofin && docker compose run --rm ofin python -m scripts.audit"
+
 echo "✓ pronto. Confira /documents e o dashboard."

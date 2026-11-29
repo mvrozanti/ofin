@@ -119,6 +119,66 @@ CHECKS: list[Check] = [
         expected="zero",
         description="credit-card negative amounts must have kind=payment|refund|estorno or mega=internal",
     ),
+    Check(
+        name="duplicate_period_documents",
+        sql=(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM documents WHERE period_year IS NOT NULL "
+            "GROUP BY document_type, account_id, period_year, period_month HAVING COUNT(*) > 1) d"
+        ),
+        expected="zero",
+        description="one statement per (type, account, month): a re-downloaded PDF must not double the month",
+    ),
+    Check(
+        name="cross_document_duplicate_tx",
+        sql=(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM transactions "
+            "GROUP BY account_id, date, amount, raw_line HAVING COUNT(DISTINCT document_id) > 1) d"
+        ),
+        expected="zero",
+        description="the same line must not come from two documents",
+    ),
+    Check(
+        name="extrato_chain_break",
+        sql=(
+            "SELECT COUNT(*) FROM (SELECT (summary->>'opening_balance')::numeric AS opening, "
+            "LAG((summary->>'closing_balance')::numeric) OVER (ORDER BY period_year, period_month) AS prev_closing, "
+            "LAG(period_year * 12 + period_month) OVER (ORDER BY period_year, period_month) AS prev_ym, "
+            "period_year * 12 + period_month AS ym "
+            "FROM documents WHERE document_type = 'extrato') x "
+            "WHERE prev_ym IS NOT NULL AND (ym - prev_ym <> 1 OR opening <> prev_closing)"
+        ),
+        expected="zero",
+        description="extratos are contiguous and each opening balance equals the previous closing",
+    ),
+    Check(
+        name="fatura_chain_break",
+        sql=(
+            "SELECT COUNT(*) FROM (SELECT (summary->>'previous_total')::numeric AS prev_total, "
+            "LAG((summary->>'total')::numeric) OVER (ORDER BY period_year, period_month) AS last_total, "
+            "LAG(period_year * 12 + period_month) OVER (ORDER BY period_year, period_month) AS prev_ym, "
+            "period_year * 12 + period_month AS ym "
+            "FROM documents WHERE document_type = 'fatura') x "
+            "WHERE prev_ym IS NOT NULL AND (ym - prev_ym <> 1 OR prev_total <> last_total)"
+        ),
+        expected="zero",
+        description="faturas are contiguous and each 'total da fatura anterior' equals the previous total",
+    ),
+    Check(
+        name="fatura_unreconciled",
+        sql=(
+            "SELECT COUNT(*) FROM documents d WHERE d.document_type = 'fatura' "
+            "AND (d.summary->>'current_charges')::numeric <> COALESCE((SELECT SUM(t.amount) FROM transactions t "
+            "WHERE t.document_id = d.id AND COALESCE(t.credit_card_metadata->>'kind', '') <> 'payment'), 0)"
+        ),
+        expected="zero",
+        description="each fatura's lines (purchases, refunds, IOF) sum to its 'lançamentos atuais'",
+    ),
+    Check(
+        name="parse_errors",
+        sql="SELECT COUNT(*) FROM parse_warnings WHERE severity = 'error'",
+        expected="zero",
+        description="no parser validation errors",
+    ),
 ]
 
 

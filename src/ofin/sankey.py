@@ -32,6 +32,7 @@ MEGA_PT = {
     "transferencia": "transferências",
     "pix_out": "pix (sem categoria)",
     "saque": "saque",
+    "taxas": "taxas",
     "financeiro": "financeiro",
     "internal": "interno",
     "outros": "outros",
@@ -55,6 +56,7 @@ CAT_PT = {
     "delivery_ifood": "delivery",
     "fundo_investimento": "fundo invest.",
     "pagamento_cartao": "pagamento cartão",
+    "iof": "IOF",
 }
 
 

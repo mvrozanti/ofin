@@ -6,16 +6,34 @@ transcreve os passos aqui).
 
 ## Cadência
 
-- A unidade de análise é o **mês completo**: para cada mês fechado, o ofin
-  precisa do **extrato E da fatura** daquele mês, juntos. Um sem o outro
-  deixa o mês incompleto.
-- Baixar **extrato + fatura** de cada mês fechado que ainda não está no
-  ofin. Os dois devem cobrir **os mesmos meses** — se o extrato avançou
-  até o mês M, a fatura precisa chegar até M também (ambos inclusive).
+- A unidade de análise é o **mês completo**. O mês M só está completo com
+  **três** PDFs:
+  1. o **extrato de M**;
+  2. a **fatura que fecha em M** (fechamento ~dia 14: traz as compras de
+     ~13/(M−1) a ~12/M);
+  3. a **fatura que fecha em M+1** (traz as compras de ~13/M ao fim de M).
+
+  Ou seja: para fechar **outubro**, é preciso a fatura que fecha em
+  **novembro**. Extrato e fatura **não** cobrem os mesmos meses: a fatura
+  tem que ir **um mês além** do extrato.
+- **Não adivinhar.** Rodar `bash ~/Projects/ofin/scripts/sync-import.sh`:
+  no fim ele imprime a cobertura (mês a mês, o que falta) e a lista
+  **"baixar agora"** — os PDFs que já fecharam e ainda não estão no ofin.
+  Baixar exatamente esses e rodar de novo até a lista ficar vazia.
 - Extrato sai do **site** (Extrato Mensal Consolidado); fatura sai do
   **app** (ver seções abaixo).
-- Dia sugerido: dia 05, quando extrato+fatura do mês anterior já fecharam.
+- Dia sugerido: dia 15, quando o extrato do mês anterior e a fatura que
+  fechou no dia 14 já estão disponíveis.
 - Tempo estimado total: ~15 min.
+
+### Rebaixar um PDF que já foi importado
+
+Pode. Um PDF baixado de novo tem **outro hash** (o arquivo muda a cada
+download), mas o importador reconhece o mesmo período: mesmo tipo + mesma
+conta + mesmo mês, com os mesmos totais → **"duplicado (ignorado)"**. Se o
+período bate mas os totais diferem → **"CONFLITO"**, o sync para com erro e
+nada é gravado; resolver antes de seguir. O banco também tem um índice
+único por (tipo, conta, mês) — um mês nunca entra duas vezes.
 
 ---
 
@@ -41,8 +59,8 @@ No mesmo box **documentos** ficam também:
 1. Salvar em `~/Documents/fin/` como `Extrato Mensal_<Mês><Ano>.pdf`
    (ex.: `Extrato Mensal_Outubro2026.pdf`).
 2. Rodar `bash ~/Projects/ofin/scripts/sync-import.sh` — faz rsync para a
-   VPS e importa no ofin (idempotente: deduplica por sha256, só meses
-   novos entram).
+   VPS, importa no ofin (idempotente: mesmo arquivo ou mesmo período já
+   importado é ignorado), imprime a cobertura e roda a auditoria.
 3. Conferir avisos em `/documents`. O parser extrai transações + saldos de
    CDB sozinho — nada de digitação manual.
 
@@ -55,7 +73,11 @@ No mesmo box **documentos** ficam também:
   inferior direito) → **Fatura de cartão de crédito** → selecionar a fatura
   fechada → baixar PDF.
 - **App do Itaú (celular):** **Cartões → Acessar faturas** → selecionar a
-  fatura → baixar/compartilhar o PDF.
+  fatura → baixar/compartilhar o PDF. (Caminho em uso.)
+- A fatura é identificada pela data de **fechamento** ("Postagem", ~dia 14),
+  não pelo vencimento. Só baixar fatura **fechada**.
+- O IOF de compras internacionais ("Repasse de IOF") entra como gasto
+  próprio (`taxas / IOF`), datado no fechamento.
 
 ### O que fazer com o arquivo
 1. Salvar em `~/Documents/fin/` como `Fatura_Itau_*.pdf` (o nome com

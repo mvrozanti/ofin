@@ -84,6 +84,12 @@ def _matches(rule: CompiledRule, desc_norm: str) -> bool:
     return rule.pattern in desc_norm
 
 
+def tx_sign(account_type: str, amount) -> str:
+    if account_type == "CREDIT":
+        return "credit" if amount < 0 else "debit"
+    return "credit" if amount > 0 else "debit"
+
+
 async def classify_tx(
     s: AsyncSession,
     *,
@@ -158,7 +164,7 @@ async def apply_rules_to_all(
             skipped += 1
             continue
         cc_meta = tx.credit_card_metadata or {}
-        sign = "credit" if (tx.amount or 0) > 0 else "debit"
+        sign = tx_sign(acct_type or "BANK", tx.amount or 0)
         mega, cat, is_internal_eng, rule_id = await classify_tx(
             s,
             description=tx.description or tx.description_raw,
