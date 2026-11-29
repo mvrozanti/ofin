@@ -6,9 +6,16 @@ transcreve os passos aqui).
 
 ## Cadência
 
-- **TODO**: definir dia do mês (sugestão: dia 05, extrato+fatura do mês
-  anterior já fechados).
-- Tempo estimado total: ~15 min quando os passos estiverem preenchidos.
+- A unidade de análise é o **mês completo**: para cada mês fechado, o ofin
+  precisa do **extrato E da fatura** daquele mês, juntos. Um sem o outro
+  deixa o mês incompleto.
+- Baixar **extrato + fatura** de cada mês fechado que ainda não está no
+  ofin. Os dois devem cobrir **os mesmos meses** — se o extrato avançou
+  até o mês M, a fatura precisa chegar até M também (ambos inclusive).
+- Extrato sai do **site** (Extrato Mensal Consolidado); fatura sai do
+  **app** (ver seções abaixo).
+- Dia sugerido: dia 05, quando extrato+fatura do mês anterior já fecharam.
+- Tempo estimado total: ~15 min.
 
 ---
 
@@ -31,8 +38,11 @@ No mesmo box **documentos** ficam também:
 - **Informe de rendimentos** → anual, não usado no import.
 
 ### O que fazer com o arquivo
-1. Salvar como `extrato-YYYY-MM.pdf`.
-2. Subir em `/import` no ofin.
+1. Salvar em `~/Documents/fin/` como `Extrato Mensal_<Mês><Ano>.pdf`
+   (ex.: `Extrato Mensal_Outubro2026.pdf`).
+2. Rodar `bash ~/Projects/ofin/scripts/sync-import.sh` — faz rsync para a
+   VPS e importa no ofin (idempotente: deduplica por sha256, só meses
+   novos entram).
 3. Conferir avisos em `/documents`. O parser extrai transações + saldos de
    CDB sozinho — nada de digitação manual.
 
@@ -48,8 +58,10 @@ No mesmo box **documentos** ficam também:
   fatura → baixar/compartilhar o PDF.
 
 ### O que fazer com o arquivo
-1. Salvar como `fatura-YYYY-MM.pdf`.
-2. Subir em `/import`; conferir avisos em `/documents`. Nada manual.
+1. Salvar em `~/Documents/fin/` como `Fatura_Itau_*.pdf` (o nome com
+   timestamp de download serve; o parser identifica o período).
+2. Rodar `bash ~/Projects/ofin/scripts/sync-import.sh`.
+3. Conferir avisos em `/documents`. Nada manual.
 
 ---
 
@@ -113,7 +125,9 @@ No mesmo box **documentos** ficam também:
 
 ## Registro no ofin
 
-1. PDFs → `/import` (um por vez; conferir warnings em `/documents`).
+1. PDFs (extrato + fatura) → colocar em `~/Documents/fin/` e rodar
+   `bash ~/Projects/ofin/scripts/sync-import.sh` (um único comando importa
+   tudo que é novo; conferir warnings em `/documents`).
 2. Snapshots + empréstimos → `/savings`.
 3. Depois de importar: conferir o card "matéria escura" no dashboard —
    se subiu, triar em `/transactions` (chip "matéria escura", drawer,
