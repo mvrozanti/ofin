@@ -543,7 +543,7 @@
       const totalIn = Object.values(inc).reduce((a, b) => a + b, 0);
       const totalOut = Object.values(out).reduce((a, b) => a + b, 0) + invT;
       const net = totalIn - totalOut;
-      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "conta_sua" ? "resgate de conta sua" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
+      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "conta_sua" ? "veio de outra conta sua" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
       if (net < 0) left.push({ id: "deficit", label: "tirou do saldo", v: -net, kind: "def" });
       let right = Object.entries(out).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "exp:" + k, mega: k, label: K.megaLabel(k), v, kind: K.DARK.includes(k) ? "dark" : "exp" }));
       const thr = 0.012 * Math.max(1, totalIn);
@@ -553,7 +553,7 @@
         const smallR = right.filter((n) => n.mega && n.v < thr && !st.open.has(n.mega));
         if (smallR.length > 1) { right = right.filter((n) => !smallR.includes(n)); right.push({ id: "exp:_small", label: "outros " + smallR.length + " grupos", v: smallR.reduce((s, n) => s + n.v, 0), kind: "exp", small: true }); }
       }
-      if (invT > 0) right.unshift({ id: "inv", label: "investido / foi pra conta sua", v: invT, kind: "inv" });
+      if (invT > 0) right.unshift({ id: "inv", label: "investido / outras contas suas", v: invT, kind: "inv" });
       if (net > 0) right.push({ id: "sav", label: "sobrou", v: net, kind: "sav" });
       const leaves = [];
       for (const r of right) if (r.mega && st.open.has(r.mega)) for (const [sk, v] of Object.entries(sub).filter(([sk]) => sk.startsWith(r.mega + "|")).sort((a, b) => b[1] - a[1])) leaves.push({ id: "sub:" + sk, parent: r.id, mega: r.mega, cat: sk.split("|")[1], label: K.catLabel(r.mega, sk.split("|")[1]), v, kind: "sub" });
@@ -642,7 +642,7 @@
         h("span", { class: "o-dim o-small o-fnote" }, F.preset === "custom" ? "" : K.presetRange(F.preset, K.S.month).label + (K.latestDate() ? " · último dado: " + K.dLabel(K.latestDate()) : ""))),
       o.noSearch ? null : h("div", { class: "o-fgroup grow" }, q),
       chips([["conta", "conta corrente"], ["cartao", "cartão"]], "acc", "conta"),
-      o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "foi pra conta sua"], ["conta_sua_entrada", "veio de conta sua"], ["voltou", "voltou"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
+      o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "foi pra outra conta sua"], ["conta_sua_entrada", "veio de outra conta sua"], ["voltou", "voltou"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
       o.megas === false ? null : h("div", { class: "o-fgroup" }, h("span", { class: "o-flabel" }, "grupo"), h("select", { "aria-label": "grupo", on: { change: (e) => { F.megas = e.target.value ? [e.target.value] : []; onChange(); } } }, h("option", { value: "" }, "todos"), [...new Set(K.TX.map((t) => t.m))].sort().map((m) => h("option", { value: m, selected: (F.megas || [])[0] === m }, K.megaLabel(m))))),
       h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.internal, on: { change: (e) => { F.internal = e.target.checked; onChange(); } } }), " mostrar internos"),
       h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.sweep, on: { change: (e) => { F.sweep = e.target.checked; onChange(); } } }), " mostrar vai-e-vem do CDB"),
@@ -691,7 +691,7 @@
     const rent = -K.txOfComp(m).filter((t) => t.m === "moradia" && t.c === "aluguel").reduce((s, t) => s + t.a, 0);
     const guardado = b && b.open != null ? b.close - b.open : null;
     const rows = [
-      { k: "btc", label: "BTC e corretoras", plan: pl.btc, real: a.investLiq, note: "tudo que saiu pra investir (cripto, corretora, conta sua) menos o que voltou" },
+      { k: "btc", label: "BTC e corretoras", plan: pl.btc, real: a.investLiq, note: "tudo que saiu pra investir (cripto, corretora, outra conta sua) menos o que voltou" },
       { k: "cdb", label: "CDB (o motor)", plan: pl.cdb, real: guardado, note: "o quanto o saldo Itaú (conta + CDB) subiu no mês" },
       { k: "rent", label: "aluguel", plan: pl.rent, real: rent, note: rent ? "o aluguel deste mês, mesmo se pago adiantado no fim do mês anterior" : "nenhum aluguel deste mês passou pelo Itaú", inv: true },
     ];
@@ -705,7 +705,7 @@
       }),
       h("div", { class: "o-planrow" }, h("div", { class: "o-planl" }, h("b", null, "piso de liquidez"), h("span", { class: "o-dim o-small" }, pl.floor ? "saldo Itaú no fim do mês; regra: nunca abaixo de " + K.moneyK(pl.floor) : "saldo Itaú no fim do mês")),
         bar(b ? b.close : 0, pl.floor, floorOk, floorOk === false ? "err" : "ok"), val(b ? b.close : null, pl.floor, floorOk === false ? "neg" : "")),
-      a.voltou > 0 || a.ambIn > 0 ? h("div", { class: "o-alert warn" }, "mão única? ", K.moneyK(a.voltou + a.ambIn) + " voltaram de cripto, corretora ou conta sua neste mês.") : h("div", { class: "o-alert ok" }, "mão única: nada voltou de cripto, corretora ou conta sua neste mês."),
+      a.voltou > 0 || a.ambIn > 0 ? h("div", { class: "o-alert warn" }, K.moneyK(a.voltou + a.ambIn) + " voltaram de cripto, corretora ou outra conta sua neste mês.") : h("div", { class: "o-alert ok" }, "mão única: nada voltou de cripto, corretora ou outra conta sua neste mês."),
       [pl.cdb, pl.btc, pl.rent, pl.floor].some((x) => x == null) ? h("div", { class: "o-dim o-small" }, "metas sem valor ficam sem barra: defina em 'editar metas'.") : null);
   };
 

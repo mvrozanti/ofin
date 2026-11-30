@@ -214,15 +214,15 @@
     salario: { label: "salário", sign: 1, group: "entrou" },
     renda_outra: { label: "outras entradas", sign: 1, group: "entrou" },
     rendimento: { label: "rendimento do CDB", sign: 1, group: "entrou" },
-    salario_conta_sua: { label: "salário pela outra conta (provável)", sign: 1, group: "entrou", q: "PIX seu perto do dia 15 ou do fim do mês, entre R$ 1k e R$ 7k, num mês sem salário por TED" },
-    conta_sua_entrada: { label: "resgate de conta sua", sign: 1, group: "voltou", q: "dinheiro seu voltando de outra conta (BTG, Binance…); fora do padrão de salário" },
+    salario_conta_sua: { label: "salário por PIX de outra conta sua (provável)", sign: 1, group: "entrou", q: "PIX seu perto do dia 15 ou do fim do mês, entre R$ 1k e R$ 7k, num mês sem salário por TED" },
+    conta_sua_entrada: { label: "veio de outra conta sua", sign: 1, group: "voltou", q: "PIX de outra conta no seu nome que não parece salário; conta como dinheiro voltando dos investimentos" },
     voltou: { label: "voltou de cripto/corretora", sign: 1, group: "voltou" },
     estorno: { label: "estornos", sign: 1, group: "entrou" },
     gasto: { label: "gastos", sign: -1, group: "saiu" },
     fatura_paga: { label: "fatura do cartão paga", sign: -1, group: "saiu" },
     cripto: { label: "enviado pra cripto", sign: -1, group: "investido" },
     corretora: { label: "enviado pra corretora", sign: -1, group: "investido" },
-    conta_sua_saida: { label: "foi pra conta sua", sign: -1, group: "investido", q: "a regra chama de 'interno'; costuma ser BTG ou Binance" },
+    conta_sua_saida: { label: "foi pra outra conta sua", sign: -1, group: "investido", q: "PIX pra outra conta no seu nome (BTG, Binance…); conta como investido" },
     interno: { label: "outros internos", sign: -1, group: "interno" },
   };
 
@@ -406,14 +406,14 @@
       { k: "salario", label: "salário", v: f.salario || 0 },
       { k: "renda_outra", label: "outras entradas", v: (f.renda_outra || 0) + (f.estorno || 0) },
       { k: "rendimento", label: "rendimento do CDB", v: f.rendimento || 0 },
-      { k: "salario_conta_sua", label: "salário pela outra conta", v: f.salario_conta_sua || 0, q: true },
-      { k: "conta_sua_entrada", label: "resgate de conta sua", v: f.conta_sua_entrada || 0, q: true },
+      { k: "salario_conta_sua", label: "salário por PIX de outra conta sua", v: f.salario_conta_sua || 0, q: true },
+      { k: "conta_sua_entrada", label: "veio de outra conta sua", v: f.conta_sua_entrada || 0, q: true },
       { k: "voltou", label: "voltou de cripto/corretora", v: f.voltou || 0 },
       { k: "gasto", label: "gastos na conta", v: -bankGasto },
       { k: "fatura_paga", label: "fatura do cartão paga", v: f.fatura_paga || 0 },
       { k: "cripto", label: "enviado pra cripto", v: f.cripto || 0 },
       { k: "corretora", label: "enviado pra corretora", v: f.corretora || 0 },
-      { k: "conta_sua_saida", label: "foi pra conta sua", v: f.conta_sua_saida || 0, q: true },
+      { k: "conta_sua_saida", label: "foi pra outra conta sua", v: f.conta_sua_saida || 0, q: true },
       { k: "interno", label: "outros internos", v: f.interno || 0 },
     ].filter((x) => Math.abs(x.v) >= 0.005);
     const sum = steps.reduce((s, x) => s + x.v, 0);
@@ -490,9 +490,9 @@
     else if (c.miss.some((x) => x.k === "extrato")) issues.push({ sev: "err", k: "cobertura", t: "falta o extrato deste mês: os totais vão mudar" });
     else if (!c.complete) issues.push({ sev: "info", k: "cobertura", t: "os totais estão fechados (vêm do extrato); só as categorias do cartão estão incompletas: " + K.covReason(c) });
     if (a.salaryOwn > 0) issues.push({ sev: "info", k: "salario_provavel", t: K.moneyK(a.salaryOwn) + " de PIX seus contados como salário pela outra conta (provável)" });
-    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou nesta conta (" + K.moneyK(a.entrouP + a.rendP) + "): a renda do mês caiu em outro banco, então 'guardou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram de conta sua" : "") });
+    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou nesta conta (" + K.moneyK(a.entrouP + a.rendP) + "): a renda do mês caiu em outro banco, então 'guardou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram de outra conta sua" : "") });
     if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: a.darkN + " gasto(s) sem destino somando " + K.moneyK(a.dark) });
-    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra investir (cripto, corretora ou conta sua)" });
+    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra investir (cripto, corretora ou outra conta sua)" });
     const wf = K.waterfall(m);
     if (wf.residual !== null && Math.abs(wf.residual) >= 0.01) issues.push({ sev: "err", k: "nao_bate", t: "o saldo não fecha: sobra " + K.money(wf.residual) + " sem explicação" });
     const ex = K.coverage().ex.get(m);
