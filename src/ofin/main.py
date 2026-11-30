@@ -12,12 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from . import auth as auth_mod
 from .auth import AuthState, probe
 from .config import settings
-from .coverage import incomplete_months
 from .db import engine, session
 from .models import Base
 from .parsers.categorize_engine import apply_rules_to_all
 from .parsers.seed_rules import migrate_seed_rules, seed_default_rules
-from .routes import api, pages, rules, wealth
+from .routes import api, app as app_routes, wealth
 
 structlog.configure(
     wrapper_class=structlog.make_filtering_bound_logger(getattr(logging, settings().log_level.upper(), logging.INFO)),
@@ -81,18 +80,6 @@ async def read_only_guard(request: Request, call_next):
     return await call_next(request)
 
 
-_COVERAGE_SKIP = ("/static/", "/api/", "/healthz", "/webhook/", "/readonly", "/login", "/logout", "/whoami")
-
-
-@app.middleware("http")
-async def coverage_mw(request: Request, call_next):
-    request.state.coverage = []
-    if request.method == "GET" and not request.url.path.startswith(_COVERAGE_SKIP):
-        async with session() as s:
-            request.state.coverage = await incomplete_months(s)
-    return await call_next(request)
-
-
 @app.middleware("http")
 async def auth_probe_mw(request: Request, call_next):
     if request.url.path in ("/healthz", "/readonly") or request.url.path.startswith("/static/"):
@@ -106,9 +93,8 @@ async def auth_probe_mw(request: Request, call_next):
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
-app.include_router(pages.router)
+app.include_router(app_routes.router)
 app.include_router(api.router)
-app.include_router(rules.router)
 app.include_router(wealth.router)
 
 

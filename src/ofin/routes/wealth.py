@@ -1,35 +1,16 @@
 from __future__ import annotations
 
-import json
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..analytics import (
-    latest_tx_date,
-    loan_outstanding_rows,
-    savings_rate,
-)
-from ..config import settings
 from ..db import session_dep
-from ..filters import Filter
 from ..models import BalanceSnapshot, Loan, LoanPayment
 
 router = APIRouter(tags=["wealth"])
-
-TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
-templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-templates.env.globals["read_only"] = settings().read_only
-
-from ..template_filters import register as _register_filters  # noqa: E402
-
-_register_filters(templates)
 
 
 def _parse_amount(raw: str) -> Decimal:
@@ -46,45 +27,6 @@ def _parse_date(raw: str) -> date:
         return date.fromisoformat(raw)
     except ValueError:
         raise HTTPException(400, "invalid date")
-
-
-@router.get("/savings", response_class=HTMLResponse)
-async def savings_page(request: Request, s: AsyncSession = Depends(session_dep)):
-    f = Filter.from_request(request, await latest_tx_date(s))
-    # The savings trend is historical — default to the full history, not the
-    # dashboard's rolling window, unless the user explicitly picks a range.
-    if not any(request.query_params.get(k) for k in ("preset", "from", "to")):
-        f.date_from = None
-        f.date_to = None
-        f.preset = "all"
-    series = await savings_rate(s, f)
-    json_data = {
-        "months": [p.month for p in series],
-        "income": [float(p.income) for p in series],
-        "spend": [float(p.spend) for p in series],
-        "saved": [float(p.saved) for p in series],
-        "rate": [round(p.rate * 100, 2) if p.rate is not None else None for p in series],
-    }
-    rated = [p.rate for p in series if p.rate is not None]
-    avg_rate = (sum(rated) / len(rated)) if rated else 0.0
-
-    authed = request.state.auth.authed
-    if not authed:
-        peak = max([abs(v) for v in json_data["income"] + json_data["spend"] if v is not None] or [1.0])
-        json_data["income"] = [round((v / peak) * 100, 2) for v in json_data["income"]]
-        json_data["spend"] = [round((v / peak) * 100, 2) for v in json_data["spend"]]
-        json_data["saved"] = [round((v / peak) * 100, 2) for v in json_data["saved"]]
-
-    return templates.TemplateResponse(
-        "savings.html",
-        {
-            "request": request,
-            "filter": f,
-            "series": series,
-            "json_data": json.dumps(json_data, default=str),
-            "avg_rate": avg_rate,
-        },
-    )
 
 
 @router.post("/snapshots")

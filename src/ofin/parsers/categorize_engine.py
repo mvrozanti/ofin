@@ -187,6 +187,25 @@ async def apply_rules_to_all(
     return updated, skipped
 
 
+async def reclassify_tx(s: AsyncSession, tx: Transaction, account_type: str) -> None:
+    cc_meta = tx.credit_card_metadata or {}
+    mega, cat, is_internal, rule_id = await classify_tx(
+        s,
+        description=tx.description or tx.description_raw,
+        account_type=account_type,
+        sign=tx_sign(account_type, tx.amount or 0),
+        is_international=bool(cc_meta.get("is_international")),
+        fatura_category_hint=cc_meta.get("category_label"),
+    )
+    tx.mega = mega
+    tx.category = cat
+    tx.rule_id = rule_id
+    raw = dict(tx.raw or {})
+    if not raw.get("is_sweep"):
+        raw["is_internal"] = is_internal
+    tx.raw = raw
+
+
 _LEGACY_MEGA_MAP = {
     "sweep_resgate": "internal",
     "sweep_aplicacao": "internal",

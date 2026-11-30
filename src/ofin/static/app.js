@@ -1,361 +1,347 @@
-const PRESETS = [
-  { k: 'today', label: 'hoje' },
-  { k: '7d', label: '7d' },
-  { k: '30d', label: '30d' },
-  { k: '90d', label: '90d' },
-  { k: '180d', label: '180d' },
-  { k: '365d', label: '365d' },
-  { k: 'mtd', label: 'MTD' },
-  { k: 'ytd', label: 'YTD' },
-  { k: 'all', label: 'tudo' },
-  { k: 'custom', label: 'custom' },
-];
+(function () {
+  "use strict";
+  const K = window.K, P = window.P, h = P.h;
 
-function readParams() {
-  const p = new URLSearchParams(location.search);
-  return {
-    preset: p.get('preset') || (p.get('from') || p.get('to') ? 'custom' : '90d'),
-    from: p.get('from') || '',
-    to: p.get('to') || '',
-    accounts: (p.get('accounts') || '').split(',').filter(Boolean),
-    megas: (p.get('megas') || '').split(',').filter(Boolean),
-    categories: (p.get('categories') || '').split(',').filter(Boolean),
-    account_types: (p.get('account_types') || '').split(',').filter(Boolean),
-    currencies: (p.get('currencies') || '').split(',').filter(Boolean),
-    q: p.get('q') || '',
-    include_internal: p.get('internal') === '1',
-    include_sweep: p.get('sweep') === '1',
-    compare: p.get('compare') || 'none',
-    display_currency: p.get('display_currency') || 'BRL',
+  const A = {};
+  A.avg12 = (m, key) => { const ms = K.months().filter((x) => x < m).slice(-12); if (!ms.length) return null; return ms.reduce((s, x) => s + K.agg(x)[key], 0) / ms.length; };
+  A.fechou = (m) => {
+    const a = K.agg(m), c = K.monthCov(m);
+    const sob = a.sobrouP, avg = A.avg12(m, "sobrouP");
+    const inc = a.entrouP + a.rendP;
+    const warn = c && !c.complete ? K.covReason(c) : null;
+    return { a, sob, avg, inc, warn, good: sob >= 0 && (avg === null || sob >= avg * 0.8) };
   };
-}
 
-function buildQuery(f) {
-  const p = new URLSearchParams();
-  if (f.preset && f.preset !== '90d' && f.preset !== 'custom') p.set('preset', f.preset);
-  if (f.preset === 'custom') {
-    if (f.from) p.set('from', f.from);
-    if (f.to) p.set('to', f.to);
+  function tabs(list, cur, on) {
+    return h("nav", { class: "o-tabs", role: "tablist" }, list.map(([k, l, n]) => h("button", { type: "button", role: "tab", class: "o-tab" + (cur === k ? " on" : ""), "aria-selected": cur === k ? "true" : "false", on: { click: () => on(k) } }, l, n ? h("span", { class: "o-tabn" }, n) : null)));
   }
-  if (f.accounts.length) p.set('accounts', f.accounts.join(','));
-  if (f.megas.length) p.set('megas', f.megas.join(','));
-  if (f.categories.length) p.set('categories', f.categories.join(','));
-  if (f.account_types.length) p.set('account_types', f.account_types.join(','));
-  if (f.currencies.length) p.set('currencies', f.currencies.join(','));
-  if (f.q) p.set('q', f.q);
-  if (f.include_internal) p.set('internal', '1');
-  if (f.include_sweep) p.set('sweep', '1');
-  if (f.compare && f.compare !== 'none') p.set('compare', f.compare);
-  if (f.display_currency && f.display_currency !== 'BRL') p.set('display_currency', f.display_currency);
-  if (f.sort) p.set('sort', f.sort);
-  return p.toString();
-}
-
-window.ofinFilterQuery = function () { return buildQuery(readParams()); };
-
-window.ofinNavigate = function (overrides) {
-  const f = { ...readParams(), ...overrides };
-  const qs = buildQuery(f);
-  const url = location.pathname + (qs ? '?' + qs : '');
-  location.href = url;
-};
-
-window.ofinDrillTo = function (path, overrides) {
-  const f = { ...readParams(), ...overrides };
-  const qs = buildQuery(f);
-  location.href = path + (qs ? '?' + qs : '');
-};
-
-window.ofinMoney = function (v, ccy) {
-  if (!window.OFIN_AUTHED) return '•••';
-  if (v === null || v === undefined) return '—';
-  const n = parseFloat(v);
-  if (Number.isNaN(n)) return String(v);
-  const c = ccy || 'BRL';
-  try {
-    return new Intl.NumberFormat(c === 'BRL' ? 'pt-BR' : 'en-US', {
-      style: 'currency', currency: c, maximumFractionDigits: 2,
-    }).format(n);
-  } catch {
-    return n.toFixed(2);
+  function brand() { return h("a", { class: "o-brand", href: "/" }, h("span", { class: "o-logo" }, "ofin")); }
+  function emptyIfNone(ctx, root) {
+    if (K.TX.length) return false;
+    root.append(h("div", { class: "o-page" }, brand(), P.empty(ctx, "nenhum extrato importado", "baixe o primeiro extrato e rode o import. Meses, categorias e regras aparecem sozinhos.")));
+    return true;
   }
-};
+  const range = (m) => ({ preset: "custom", from: m + "-01", to: K.monthEnd(m) });
+  function loadDone() { try { return new Set(JSON.parse(localStorage.getItem("ofin:inbox-done") || "[]")); } catch (e) { return new Set(); } }
+  function saveDone(st) { try { localStorage.setItem("ofin:inbox-done", JSON.stringify([...st.done])); } catch (e) {} }
 
-function ofinShell() {
-  return {
-    filterOpen: false,
-    filters: readParams(),
-    presets: PRESETS,
-    accounts: [],
-    megas: [],
-    drawerOpen: false,
-    drawerLoading: false,
-    drawerTx: null,
-    drawerRule: null,
-    drawerOverride: null,
-    drawerForm: {
-      mode: 'once',
-      mega: '',
-      category: '',
-      is_internal: false,
-      pattern_type: 'contains',
-      pattern: '',
-      priority: 50,
-      note: '',
-    },
-    kbdBuffer: '',
-    kbdTimer: null,
-    savedViews: [],
-    selectedView: '',
+  function inbox(ctx, st, m) {
+    const out = [];
+    const add = (o) => { if (!st.done.has(o.id)) out.push(o); };
+    for (const p of K.pending().filter((p) => !p.later)) add({ id: "pend:" + p.label, w: 9e6, sev: "warn", t: "baixar: " + p.label, b: p.why + " · " + p.where, acts: [["como baixar", (el) => P.popover(ctx, el, P.pendingBox(ctx, {})), "ghost", true]] });
+    const months = m ? [m] : K.months().slice(-3);
+    for (const mm of months) {
+      const a = K.agg(mm);
+      const own = K.txOfMonth(mm).filter((t) => t.flowP === "conta_sua_saida");
+      if (own.length) { const v = -own.reduce((s, t) => s + t.a, 0); add({ id: "own:" + mm, w: v, sev: "acc", t: K.moneyK(v) + " foram pra 'conta sua' em " + K.mLabel(mm), b: own.length + " lançamento(s), hoje 'interno'. Era investimento (BTG/Binance)?", acts: [["sim, investimento", async () => { const r = await K.categorize(own.map((t) => t.id), { mode: "once", mega: "internal", category: "investimento", is_internal: true }); r.ok ? P.toast(ctx, "conta como investido") : P.toast(ctx, r.why, "err"); return r.ok; }, ""], ["não, foi gasto", () => ctx.openTx(own[0].id), "ghost", true]] }); }
+      if (a.darkN) add({ id: "dark:" + mm, w: a.dark, sev: "warn", t: a.darkN + " gasto(s) sem destino em " + K.mLabel(mm) + " (" + K.moneyK(a.dark) + ")", b: a.uncategorizedTx.slice(0, 3).map((t) => t.ds + " " + K.moneyK(K.spendOf(t))).join(" · "), acts: [["dar destino", () => ctx.openTx(a.uncategorizedTx[0].id), "", true], ["ver todos", () => ctx.showTx(Object.assign(range(mm), { dark: true })), "ghost", true]] });
+      if (a.voltou > 300) add({ id: "back:" + mm, w: a.voltou, sev: "info", t: K.moneyK(a.voltou) + " voltaram de cripto/corretora em " + K.mLabel(mm), b: "a regra da mão única diz que nada volta. Foi resgate pra gastar?", acts: [["ver", () => ctx.showTx(Object.assign(range(mm), { flows: ["voltou"], internal: true })), "ghost", true], ["ciente", null, "ghost"]] });
+      const docBad = K.docStatus().filter((x) => !x.r.ok && ((x.d.y + "-" + String(x.d.mo).padStart(2, "0")) === mm || (x.d.t === "fatura" && (x.d.y + "-" + String(x.d.mo).padStart(2, "0")) === K.nextM(mm))));
+      for (const x of docBad) add({ id: "rec:" + x.d.i, w: 5e6, sev: "warn", t: (x.d.t === "extrato" ? "o extrato de " + K.mLabel(mm) : "a fatura que fechou em " + K.dLabel(x.d.s.posting_date)) + " não confere", b: x.r.bad.map((r) => r.label + ": dif. " + K.money(r.diff)).join(" · "), acts: [["conferir", () => ctx.openDoc(x.d.i), "", true]] });
+    }
+    const fd = K.findings(), zi = fd.zeroInc;
+    if (zi.length && fd.selfPattern && (!m || zi.includes(m))) add({ id: "zeroinc", w: 7e6, sev: "warn", t: zi.length + " meses sem salário reconhecido (" + K.mLabel(zi[0]) + " → " + K.mLabel(zi[zi.length - 1]) + ")", b: "o dinheiro entrou como 'veio de conta sua'. Se era salário pela outra conta, uma regra conserta todos.", acts: [["é salário: criar regra “" + fd.selfPattern + "”", async () => { const r = await K.categorize([], { mode: "rule", pattern_type: "contains", pattern: fd.selfPattern, account_type: "BANK", sign: "credit", mega: "renda", category: "salario", priority: 11 }); r.ok ? P.toast(ctx, "regra #" + r.id + ": " + r.changed + " lançamentos viraram salário") : P.toast(ctx, r.why, "err"); return r.ok; }, ""], ["é resgate", null, "ghost"]] });
+    if (!m) {
+      const rs = K.ruleStats();
+      for (const d of rs.dups) add({ id: "dup:" + d.join(","), w: 1e5, sev: "info", t: "regras duplicadas: " + d.map((x) => "#" + x).join(" e "), b: "mesmo texto, mesma conta, mesmo sentido.", acts: [["apagar #" + d[d.length - 1], async () => { const r = await K.ruleOp("delete", d[d.length - 1]); r.ok ? P.toast(ctx, "apagada") : P.toast(ctx, r.why, "err"); return r.ok; }, ""]] });
+      if (rs.shadowed.size) add({ id: "shadow", w: 9e4, sev: "info", t: rs.shadowed.size + " regras nunca vencem", b: "combinam com lançamentos, mas uma regra de prioridade menor ganha antes.", acts: [["ver regras", () => ctx.openRules("problemas"), "ghost", true]] });
+    }
+    return out.sort((a, b) => b.w - a.w);
+  }
 
-    init() {
-      this.loadMeta();
-      this.loadViews();
-      document.addEventListener('click', (ev) => this.handleTxClick(ev));
-      window.addEventListener('popstate', () => { this.filters = readParams(); });
-    },
+  function inboxList(ctx, st, items, render, limit) {
+    return h("div", { class: "d10-list" }, items.slice(0, limit || items.length).map((it) => h("article", { class: "d10-item " + it.sev },
+      h("div", { class: "grow" }, h("div", { class: "d10-t" }, it.t), h("div", { class: "o-small o-dim" }, it.b)),
+      h("div", { class: "d10-acts" }, it.acts.map(([l, fn, cls, keep]) => P.btn(l, async (e) => { const el = e.currentTarget; let ok = true; if (fn) { const r = await fn(el); if (r === false) ok = false; } if (!keep && ok) { st.done.add(it.id); saveDone(st); K.S.log.unshift({ t: "decidido: " + it.t + " → " + l }); render(); } }, (cls || "") + " sm", { disabled: K.S.lock && !keep && fn })), P.btn("depois", () => { st.done.add(it.id); saveDone(st); render(); }, "ghost sm")))));
+  }
 
-    loadViews() {
-      try {
-        this.savedViews = JSON.parse(localStorage.getItem('ofin:views') || '[]');
-      } catch { this.savedViews = []; }
-    },
+  function kpiF(ctx, label, value, tone, sub, formula, F) {
+    const info = h("button", { type: "button", class: "s-info", "aria-label": "de onde vem este número", title: "de onde vem este número" }, "ⓘ");
+    const k = P.kpi({ label, value, tone, sub, badge: info });
+    info.addEventListener("click", (e) => { e.stopPropagation(); P.popover(ctx, info, h("div", { class: "o-conflist" }, h("div", { class: "o-pop-h" }, "como é calculado"), h("div", { class: "o-small" }, formula), F ? P.btn("ver os " + K.filter(K.TX, F).length + " lançamentos", () => ctx.showTx(F), "ghost sm") : null)); });
+    return k;
+  }
 
-    saveCurrentView() {
-      const name = prompt('nome da visão:');
-      if (!name) return;
-      const v = { name, params: buildQuery(this.filters), path: location.pathname };
-      const next = this.savedViews.filter((x) => x.name !== name);
-      next.push(v);
-      this.savedViews = next;
-      localStorage.setItem('ofin:views', JSON.stringify(next));
-      this.selectedView = name;
-    },
+  function paychecks(ctx, m) {
+    const pl = K.S.plan;
+    const pays = K.txOfMonth(m).filter((t) => (t.flowP === "salario" || t.flowP === "conta_sua_entrada") && t.a > 1000);
+    if (!pays.length) return h("p", { class: "o-small o-dim" }, "nenhum pagamento acima de R$ 1.000 reconhecido neste mês.");
+    return h("div", { class: "s-pays" }, pays.map((t) => {
+      const end = new Date(Date.parse(t.d) + 5 * 864e5).toISOString().slice(0, 10);
+      const w = K.TX.filter((x) => x.d >= t.d && x.d <= end && x.id !== t.id);
+      const inv = -w.filter((x) => ["cripto", "corretora", "conta_sua_saida"].includes(x.flowP)).reduce((s, x) => s + x.a, 0);
+      const gasto = w.filter((x) => x.flow === "gasto").reduce((s, x) => s + K.spendOf(x), 0);
+      const goal = (pl.cdb + pl.btc) / 2;
+      return h("button", { type: "button", class: "s-pay", on: { click: () => ctx.openTx(t.id) } },
+        h("span", { class: "o-num" }, "dia " + t.d.slice(8) + " ", h("b", { class: "pos" }, K.moneyK(t.a)), t.flowP === "conta_sua_entrada" ? " ?" : ""),
+        h("span", { class: "d4-split" }, h("i", { class: "inv", style: { flex: Math.max(0.01, inv) } }), h("i", { class: "out", style: { flex: Math.max(0.01, gasto) } }), h("i", { class: "rest", style: { flex: Math.max(0.01, t.a - inv - gasto) } })),
+        h("span", { class: "o-small" }, "5 dias depois: ", h("b", { class: "acc" }, K.moneyK(inv) + " investido"), " · " + K.moneyK(gasto) + " gasto " + (inv >= goal * 0.9 ? "✓" : "· meta " + K.moneyK(goal))));
+    }));
+  }
 
-    loadView(name) {
-      const v = this.savedViews.find((x) => x.name === name);
-      if (!v) return;
-      const path = v.path || location.pathname;
-      location.href = path + (v.params ? '?' + v.params : '');
-    },
+  function envelopes(ctx, m, onOpen) {
+    const a = K.agg(m), last24 = K.months().filter((x) => x <= m).slice(-24);
+    const special = [
+      { l: "sem destino", v: a.dark, ser: last24.map((x) => K.agg(x).dark), tone: "warn", n: a.darkN, act: () => ctx.showTx(Object.assign(range(m), { dark: true })) },
+      { l: "investido", v: a.investido, ser: last24.map((x) => K.agg(x).investido), tone: "acc", act: () => ctx.showTx(Object.assign(range(m), { flows: ["cripto", "corretora", "conta_sua_saida"], internal: true })) },
+      { l: "voltou", v: a.voltou, ser: last24.map((x) => K.agg(x).voltou), tone: "pos", act: () => ctx.showTx({ preset: "tudo", flows: ["voltou"], internal: true }) },
+    ];
+    const megas = Object.keys(K.agg("*").byMega).filter((x) => !K.DARK.includes(x)).sort((x, y) => (a.byMega[y] || 0) - (a.byMega[x] || 0));
+    return h("div", { class: "d9-wall" },
+      special.map((s) => h("button", { type: "button", class: "d9-env special " + s.tone, on: { click: s.act } }, h("div", { class: "d9-el" }, s.l, s.n ? P.chip(String(s.n), "warn") : null), h("div", { class: "o-num d9-ev" }, K.moneyK(s.v)), P.spark(s.ser, { w: 150, h: 30 }))),
+      megas.map((mg) => {
+        const ser = last24.map((x) => K.agg(x).byMega[mg] || 0), v = a.byMega[mg] || 0;
+        const avg = ser.slice(-13, -1).reduce((s, x) => s + x, 0) / 12, bud = K.S.plan.budgets[mg], hot = avg > 50 && v > avg * 1.5;
+        return h("button", { type: "button", class: "d9-env" + (hot ? " hot" : ""), on: { click: () => onOpen(mg) } },
+          h("div", { class: "d9-el" }, K.megaLabel(mg), hot ? P.chip("1,5× a média", "warn") : null), h("div", { class: "o-num d9-ev" }, K.moneyK(v)), h("div", { class: "o-small o-dim" }, "média 12m " + K.moneyK(avg)),
+          bud ? h("div", { class: "d9-bud" }, h("i", { class: v > bud ? "over" : "", style: { width: Math.min(100, (v / bud) * 100) + "%" } }), h("span", { class: "o-small" }, K.moneyK(v) + " de " + K.moneyK(bud))) : null, P.spark(ser, { w: 150, h: 30 }));
+      }));
+  }
 
-    deleteView(name) {
-      if (!name || !confirm(`apagar visão "${name}"?`)) return;
-      this.savedViews = this.savedViews.filter((x) => x.name !== name);
-      localStorage.setItem('ofin:views', JSON.stringify(this.savedViews));
-      this.selectedView = '';
-    },
+  function envDetail(ctx, st, mg, m, back) {
+    const ms = K.months().filter((x) => x <= m).slice(-24);
+    const txs = K.TX.filter((t) => t.flow === "gasto" && t.m === mg && t.d.slice(0, 7) >= ms[0] && t.d.slice(0, 7) <= m);
+    const merch = {}; for (const t of txs) { const k = K.catLabel(t.m, t.c); merch[k] = (merch[k] || 0) + K.spendOf(t); }
+    const tot = txs.reduce((s, t) => s + K.spendOf(t), 0);
+    const max = Math.max(1, ...ms.map((y) => K.agg(y).byMega[mg] || 0));
+    const bud = h("input", { type: "number", step: 50, min: 0, value: K.S.plan.budgets[mg] || "", placeholder: "sem limite", "aria-label": "limite mensal", on: { change: async (e) => { const r = await K.saveBudget(mg, +e.target.value || null); r.ok ? P.toast(ctx, "limite salvo") : P.toast(ctx, r.why, "err"); } } });
+    return h("div", { class: "s-env" },
+      h("div", { class: "o-row" }, P.btn(h("span", null, P.icon("back"), " categorias"), back, "ghost sm"), h("h3", { class: "o-h3" }, K.megaLabel(mg)), h("label", { class: "o-inline o-small" }, "limite por mês ", bud)),
+      h("div", { class: "d9-series" }, ms.map((x) => { const v = K.agg(x).byMega[mg] || 0; const c = K.monthCov(x); return h("button", { type: "button", class: "d9-col" + (x === m ? " cur" : "") + (c && c.card === "sem" ? " o-hatch" : ""), title: K.mLabel(x) + ": " + K.money(v), on: { click: () => { K.S.month = x; K.emit("month"); } } }, h("i", { style: { height: (v / max) * 100 + "%" } }), h("span", null, K.mLabel(x).slice(0, 1))); })),
+      h("div", { class: "o-two" },
+        h("section", null, h("h4", null, "o que mais pesa (24 meses)"), h("table", { class: "o-table dense" }, h("tbody", null, Object.entries(merch).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, v]) => h("tr", { class: "o-click", on: { click: () => ctx.showTx({ preset: "tudo", megas: [mg], q: k }) } }, h("td", null, k), h("td", { class: "o-r o-num" }, K.money(v))))))),
+        h("section", null, h("h4", null, "custo do hábito"), h("p", { class: "o-small" }, "média de " + K.moneyK(tot / ms.length) + "/mês = " + K.moneyK((tot / ms.length) * 300) + " de patrimônio pra sustentar pra sempre (25×)."),
+          h("h4", null, K.S.rules.filter((r) => r.mega === mg).length + " regras alimentam esta categoria"), h("div", { class: "o-small" }, K.S.rules.filter((r) => r.mega === mg).slice(0, 8).map((r) => h("div", null, h("code", null, r.pattern), " → " + K.catLabel(r.mega, r.category), " ", P.btn("abrir", () => ctx.openRule(r.id), "ghost sm")))))),
+      P.txTable(ctx, txs, { pageSize: 20, state: st.envTx || (st.envTx = { page: 0, sel: new Set(), sort: "data", dir: "desc" }), select: true, showCount: true }));
+  }
 
-    moneyFmt(v, c) { return window.ofinMoney(v, c); },
+  function pivot(ctx, st, F, onCell) {
+    const ms = K.months().filter((m) => (!F.from || K.monthEnd(m) >= F.from) && (!F.to || m + "-01" <= F.to)).slice(-12);
+    const groups = {};
+    for (const m of ms) for (const [k, v] of Object.entries(K.agg(m).byMega)) groups[k] = (groups[k] || 0) + v;
+    const rows = Object.entries(groups).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    const max = Math.max(1, ...ms.flatMap((m) => rows.map((r) => K.agg(m).byMega[r] || 0)));
+    const sumRow = (l, f, cls) => h("tr", { class: "d5-sum" }, h("td", null, l), ms.map((m) => h("td", { class: "o-r o-num " + cls }, K.moneyK(f(m)).replace("R$ ", ""))), h("td", { class: "o-r o-num" }, K.moneyK(ms.reduce((s, m) => s + f(m), 0))));
+    return h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense d5-pivot" },
+      h("thead", null, h("tr", null, h("th", null, "grupo"), ms.map((m) => { const c = K.monthCov(m); return h("th", { class: "o-r" + (c && !c.complete ? " o-hatch" : ""), title: c && !c.complete ? K.covReason(c) : "" }, K.mLabel(m).replace("/20", "/")); }), h("th", { class: "o-r" }, "total"))),
+      h("tbody", null,
+        sumRow("entrou", (m) => K.agg(m).entrouP + K.agg(m).rendP, "pos"), sumRow("investido", (m) => K.agg(m).investido, "acc"),
+        rows.map((r) => h("tr", { class: K.DARK.includes(r) ? "d5-dark" : "" }, h("td", null, K.megaLabel(r)), ms.map((m) => { const v = K.agg(m).byMega[r] || 0; const on = st.cell && st.cell.m === m && st.cell.r === r; return h("td", { class: "o-r o-num d5-c" + (on ? " on" : ""), style: { "--a": (v / max).toFixed(3) }, tabindex: 0, on: { click: () => onCell(on ? null : { m, r }) } }, v ? K.moneyK(v).replace("R$ ", "") : ""); }), h("td", { class: "o-r o-num" }, K.moneyK(groups[r])))),
+        sumRow("gastou", (m) => K.agg(m).spend, "neg"), sumRow("sobrou", (m) => K.agg(m).sobrouP, ""))));
+  }
 
-    async loadMeta() {
-      try {
-        const [accRes, megaRes] = await Promise.all([
-          fetch('/api/accounts'), fetch('/api/megas'),
-        ]);
-        if (accRes.ok) {
-          const accs = await accRes.json();
-          this.accounts = accs.map((a) => ({ id: a.id, label: (a.name || a.id).slice(0, 18) + (a.type ? ' · ' + a.type : '') }));
-        }
-        if (megaRes.ok) this.megas = await megaRes.json();
-      } catch {}
-    },
+  function makeAsk(ctx) {
+    const parseM = (s) => { const mm = s.match(/(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\/?\s*(\d{4})/i); if (!mm) return null; const i = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"].indexOf(mm[1].toLowerCase().slice(0, 3)); return mm[2] + "-" + String(i + 1).padStart(2, "0"); };
+    return (q) => {
+      const s = K.norm(q.trim()), pm = parseM(s), m = pm || K.S.month;
+      const years = (s.match(/\b20\d\d\b/g) || []).filter((y) => !pm || !s.includes("/" + y));
+      if (/fechou|como foi/.test(s)) return { go: () => ctx.goMonth(m), title: "abrindo " + K.mLong(m) };
+      if (/baixar/.test(s)) return { title: "o que baixar", body: () => P.pendingBox(ctx, {}) };
+      if (/sem destino|faxina|categorizar/.test(s)) return { go: () => ctx.showTx({ preset: "tudo", dark: true }), title: "sem destino" };
+      if (/confiar|confianca/.test(s)) return { title: "posso confiar em " + K.mLabel(m) + "?", body: () => h("div", null, P.confChip(m, ctx), P.confList(K.confidence(m), ctx)) };
+      if (/cripto|bitcoin|btc|binance/.test(s)) { const ys = years.length ? years : [...new Set(K.months().map((x) => x.slice(0, 4)))]; return { title: "cripto por ano", body: () => h("table", { class: "o-table dense" }, h("thead", null, h("tr", null, h("th", null, "ano"), h("th", { class: "o-r" }, "enviado"), h("th", { class: "o-r" }, "voltou"))), h("tbody", null, ys.map((y) => { const ms = K.months().filter((x) => x.startsWith(y)); return h("tr", null, h("td", null, y), h("td", { class: "o-r o-num acc" }, K.money(ms.reduce((a, x) => a + K.agg(x).cripto, 0))), h("td", { class: "o-r o-num pos" }, K.money(ms.reduce((a, x) => a + K.agg(x).voltou, 0)))); }))) }; }
+      if (/^regra/.test(s)) return { go: () => ctx.openRules(s.replace(/^regra\s*/, "")), title: "regras" };
+      if (/conferir/.test(s)) { const d = K.coverage().ex.get(m); return { go: () => d && ctx.openDoc(d.i), title: "conferir " + K.mLabel(m) }; }
+      const term = s.replace(/\b20\d\d\b/g, "").replace(/\bvs\.?\b|\bem\b|\bx\b|maior gasto|maiores/g, "").trim();
+      if (/maior gasto|maiores/.test(s)) return { go: () => ctx.showTx(Object.assign(range(m), { flows: ["gasto"], sort: "valor" })), title: "maiores gastos" };
+      if (term) {
+        const ys = years.length ? years : [...new Set(K.months().map((x) => x.slice(0, 4)))].slice(-2);
+        const hit = (t) => t.flow === "gasto" && (t.dn.includes(term) || K.norm(K.catLabel(t.m, t.c)).includes(term) || K.norm(K.megaLabel(t.m)).includes(term));
+        const per = ys.map((y) => { const txs = K.TX.filter((t) => t.d.startsWith(y) && hit(t)); return { y, v: txs.reduce((a, t) => a + K.spendOf(t), 0), n: txs.length, ms: Array.from({ length: 12 }, (_, i) => txs.filter((t) => +t.d.slice(5, 7) === i + 1).reduce((a, t) => a + K.spendOf(t), 0)) }; });
+        if (per.some((p) => p.n)) return { title: "“" + term + "” " + ys.join(" vs "), body: () => h("div", { class: "o-row" }, per.map((p) => h("div", null, h("b", null, p.y), h("div", { class: "o-num" }, K.money(p.v)), h("div", { class: "o-dim o-small" }, p.n + " lançamentos"), P.spark(p.ms, { w: 150, h: 32 }))), P.btn("ver lançamentos", () => ctx.showTx({ preset: "tudo", q: term }), "ghost sm"), h("div", { class: "o-dim o-small" }, "antes de abr/2025 o cartão não aparece")) };
+      }
+      return { title: "não entendi", body: () => h("div", { class: "o-small" }, "tente: delivery 2025 vs 2026 · cripto 2025 · maior gasto em jul/2026 · posso confiar em ago/2024 · o que baixar · sem destino · regra uber · conferir out/2026 · como fechou set/2025") };
+    };
+  }
 
-    setPreset(k) {
-      this.filters.preset = k;
-      if (k !== 'custom') { this.filters.from = ''; this.filters.to = ''; }
-    },
 
-    toggle(field, value) {
-      const arr = this.filters[field];
-      const i = arr.indexOf(value);
-      if (i === -1) arr.push(value); else arr.splice(i, 1);
-    },
-
-    applyFilters() {
-      const qs = buildQuery(this.filters);
-      const url = location.pathname + (qs ? '?' + qs : '');
-      location.href = url;
-    },
-
-    clearFilters() {
-      this.filters = {
-        preset: '90d', from: '', to: '',
-        accounts: [], megas: [], categories: [], account_types: [], currencies: [],
-        q: '', include_internal: false, include_sweep: false,
-        compare: 'none', display_currency: 'BRL',
+  const APP = {
+    build(root, ctx) {
+      const st = { tab: "mes", sub: "cat", env: null, F: { preset: "mes" }, tx: { page: 0, sel: new Set(), sort: "data", dir: "desc" }, rules: {}, docs: {}, doc: null, done: new Set(), cell: null, cur: 0, day: null, sk: { open: new Set() }, pst: null, editPlan: false, ans: null, pivotOpen: true };
+      const drawer = P.drawer(ctx);
+      const ask = makeAsk(ctx);
+      let player = null;
+      ctx.openTx = (id) => drawer.open(id);
+      ctx.openDoc = (i) => { st.tab = "docs"; st.doc = i; render(); };
+      ctx.openRule = (id) => { st.tab = "regras"; st.rules.q = (K.S.rules.find((r) => r.id === id) || {}).pattern || ""; st.rules.show = "todas"; render(); };
+      ctx.openRules = (q) => { st.tab = "regras"; if (q === "problemas") st.rules.show = "problemas"; else st.rules.q = q || ""; render(); };
+      ctx.showTx = (f) => { st.tab = "lanc"; st.F = Object.assign({ preset: "tudo" }, f); st.cell = null; st.tx.page = 0; st.cur = 0; if (f.sort) { st.tx.sort = f.sort; st.tx.dir = "desc"; } render(); };
+      ctx.goMonth = (m) => { K.S.month = m; st.tab = "mes"; st.env = null; st.doc = null; K.emit("month"); };
+      ctx.st = st;
+      const render = () => {
+        if (player) { player.teardown(); player = null; }
+        root.textContent = "";
+        if (emptyIfNone(ctx, root)) return;
+        const nInbox = inbox(ctx, st, null).length;
+        const q = h("input", { class: "s-ask", id: "s-ask", placeholder: "pergunte ou vá… (/)", "aria-label": "pergunte", on: { keydown: (e) => { if (e.key === "Enter" && q.value.trim()) { const r = ask(q.value); if (r.go) { st.ans = null; r.go(); } else { st.ans = r; render(); } } if (e.key === "Escape") { st.ans = null; render(); } } } });
+        root.append(h("header", { class: "s-top" }, brand(),
+          tabs([["mes", "mês"], ["caixa", "caixa", nInbox], ["lanc", "lançamentos"], ["fluxo", "fluxo"], ["docs", "documentos"], ["regras", "regras"]], st.tab, (k) => { st.tab = k; st.doc = null; st.env = null; render(); }),
+          h("div", { class: "s-tools" }, h("div", { class: "s-askwrap" }, P.icon("search"), q), P.hideBtn(ctx), h("a", { class: "s-user o-small o-dim", href: "/logout", title: "sair" + (K.S.user ? " (" + K.S.user + ")" : "") }, "sair"))));
+        if (K.S.lock) root.append(h("div", { class: "s-lockbar" }, P.lockNote()));
+        if (st.ans) root.append(h("div", { class: "s-answer" }, h("div", { class: "o-row" }, h("b", null, st.ans.title), h("span", { class: "grow" }), P.btn(P.icon("x"), () => { st.ans = null; render(); }, "ghost sm", { "aria-label": "fechar resposta" })), st.ans.body ? st.ans.body() : null));
+        const main = h("main", { class: "s-main" });
+        root.append(main, drawer);
+        if (st.tab === "mes") month(main);
+        else if (st.tab === "caixa") { const it = inbox(ctx, st, null); main.append(h("div", { class: "o-page" }, h("h2", { class: "o-h2" }, it.length ? it.length + " coisas pedem você" : "em dia"), it.length ? inboxList(ctx, st, it, render) : h("p", null, "nada pedindo decisão."), K.S.log.length ? h("details", { class: "d10-log" }, h("summary", null, "decidido nesta sessão (" + K.S.log.length + ")"), K.S.log.slice(0, 20).map((l) => h("div", { class: "o-small" }, l.t))) : null)); }
+        else if (st.tab === "lanc") ledger(main);
+        else if (st.tab === "fluxo") flow(main);
+        else if (st.tab === "docs") main.append(h("div", { class: "o-page" }, st.doc != null ? P.docDetail(ctx, st.doc, { back: () => { st.doc = null; render(); } }) : [
+          h("div", { class: "d6-grid" }, h("section", { class: "o-panel" }, h("h3", { class: "o-h3" }, "cobertura: cada mês precisa de 3 PDFs"), P.coverageMatrix(ctx, { onMonth: (m) => ctx.goMonth(m) })), h("section", { class: "o-panel" }, P.pendingBox(ctx, {}))),
+          h("section", { class: "o-panel" }, h("h3", { class: "o-h3" }, "os " + K.DOCS.length + " documentos conferem com o próprio PDF?"), h("div", { class: "d6-wall" }, K.docStatus().map(({ d, r }) => h("button", { type: "button", class: "d6-doc " + (r.ok ? "ok" : "bad") + " " + d.t, title: d.fn + (r.ok ? ": confere" : ": não confere"), on: { click: () => ctx.openDoc(d.i) } }, d.t === "extrato" ? "E" : "F")))),
+          P.docList(ctx, { state: st.docs })]));
+        else if (st.tab === "regras") main.append(h("div", { class: "o-page" }, h("h2", { class: "o-h2" }, "regras"), P.ruleEditor(ctx, { state: st.rules })));
       };
-      this.applyFilters();
-    },
-
-    filterSummary() {
-      const f = this.filters;
-      const parts = [];
-      const presetLabel = (PRESETS.find((p) => p.k === f.preset) || { label: f.preset }).label;
-      parts.push(presetLabel);
-      if (f.accounts.length) parts.push(`${f.accounts.length} contas`);
-      if (f.megas.length) parts.push(`${f.megas.length} megas`);
-      if (f.compare !== 'none') parts.push(`vs ${f.compare === 'yoy' ? 'YoY' : 'prev'}`);
-      if (f.q) parts.push(`"${f.q}"`);
-      return 'filtros: ' + parts.join(' · ');
-    },
-
-    handleTxClick(ev) {
-      // Row → drawer is wired via Alpine (@click $dispatch 'ofin-open-tx');
-      // this document-level handler only covers legacy [data-drill] elements.
-      const drill = ev.target.closest('[data-drill]');
-      if (drill) {
-        ev.preventDefault();
-        const path = drill.getAttribute('data-drill') || '/transactions';
-        let overrides = {};
-        try { overrides = JSON.parse(drill.getAttribute('data-filter') || '{}'); } catch {}
-        const merged = { ...readParams() };
-        for (const k of Object.keys(overrides)) {
-          if (Array.isArray(overrides[k])) merged[k] = overrides[k];
-          else if (k === 'preset' && overrides[k] === 'custom') {
-            merged.preset = 'custom';
-            if (overrides.from) merged.from = overrides.from;
-            if (overrides.to) merged.to = overrides.to;
-          } else {
-            merged[k] = overrides[k];
-          }
-        }
-        const qs = buildQuery(merged);
-        location.href = path + (qs ? '?' + qs : '');
-      }
-    },
-
-    async openDrawer(txId) {
-      this.drawerOpen = true;
-      this.drawerLoading = true;
-      this.drawerTx = null;
-      this.drawerRule = null;
-      this.drawerOverride = null;
-      try {
-        const res = await fetch(`/api/transactions/${txId}/explain`);
-        if (!res.ok) throw new Error('explain failed');
-        const data = await res.json();
-        this.drawerTx = data.transaction;
-        this.drawerRule = data.matched_rule;
-        this.drawerOverride = data.override;
-        this.drawerForm.mega = (data.override?.mega) || data.transaction.mega || '';
-        this.drawerForm.category = (data.override?.category) || data.transaction.category || '';
-        this.drawerForm.is_internal = !!(data.override?.is_internal ?? data.transaction.is_internal);
-        this.drawerForm.mode = 'once';
-        this.drawerForm.pattern = (data.transaction.description || '').toLowerCase();
-        this.drawerForm.pattern_type = 'contains';
-        this.drawerForm.priority = 50;
-        this.drawerForm.note = data.override?.note || '';
-      } catch (e) {
-        alert('falha ao carregar transação');
-        this.drawerOpen = false;
-      } finally {
-        this.drawerLoading = false;
-      }
-    },
-
-    closeDrawer() { this.drawerOpen = false; },
-
-    async clearOverride() {
-      if (!this.drawerTx) return;
-      const res = await fetch(`/api/transactions/${this.drawerTx.id}/categorize`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'clear' }),
-      });
-      if (res.ok) location.reload();
-    },
-
-    async submitDrawer() {
-      if (!this.drawerTx) return;
-      if (window.OFIN_READ_ONLY) { alert('somente leitura — instância pública. mutações desabilitadas.'); return; }
-      const body = {
-        mode: this.drawerForm.mode,
-        mega: this.drawerForm.mega || null,
-        category: this.drawerForm.category || null,
-        is_internal: !!this.drawerForm.is_internal,
-        note: this.drawerForm.note || null,
+      const month = (main) => {
+        const m = K.S.month, F = A.fechou(m), a = F.a, c = K.monthCov(m), closed = K.S.closed.has(m), prev = K.agg(K.prevM(m));
+        const ms = K.months().slice().reverse();
+        const rail = h("aside", { class: "d2-rail" }, h("div", { class: "o-flabel" }, "mês · guardou"), ms.map((x) => {
+          const cx = K.monthCov(x), ax = K.agg(x), s = K.S.closed.has(x) ? "fechado" : cx && cx.complete ? "pronto" : cx && cx.card === "sem" ? "sem cartão" : "aberto";
+          return h("button", { type: "button", class: "d2-m" + (x === m ? " on" : "") + " " + s.replace(" ", "-"), on: { click: () => ctx.goMonth(x) } }, h("span", { class: "d2-ml" }, K.mLabel(x)), h("span", { class: "o-num d2-mv " + (ax.sobrouP >= 0 ? "pos" : "neg") }, K.moneyK(ax.sobrouP)), h("span", { class: "d2-ms" }, s));
+        }));
+        const sheet = h("div", { class: "d2-main" });
+        main.append(h("div", { class: "d2-body" }, rail, sheet));
+        const r0 = range(m);
+        const d = (cur, p, inv) => p ? h("span", { class: "o-delta " + ((cur >= p) !== !!inv ? "up" : "down") }, (cur >= p ? "▲" : "▼") + " " + K.moneyK(Math.abs(cur - p)) + " vs " + K.mLabel(K.prevM(m)).slice(0, 3)) : null;
+        const att = inbox(ctx, st, m);
+        sheet.append(
+          h("section", { class: "s-strip" }, P.balanceLine(ctx, { from: K.months().slice(-24)[0] + "-01", floor: K.S.plan.floor, w: 1000, h: 110, events: K.events().filter((e) => e.k === "investido" || e.k === "voltou" || e.k === "salario"), onEvent: (e) => ctx.goMonth(e.d.slice(0, 7)), onPick: (mm) => K.months().includes(mm) && ctx.goMonth(mm) }), h("div", { class: "o-small o-dim" }, "saldo Itaú dia a dia, 24 meses" + (K.S.plan.floor ? " · tracejado: piso de " + K.moneyK(K.S.plan.floor) : "") + " · pontos: salário, envios e voltas · clique pra ir ao mês")),
+          h("div", { class: "d2-sheethead" }, h("div", null, h("div", { class: "o-eyebrow" }, "folha do mês"), h("h1", { class: "o-h1" }, K.mLong(m))), h("div", { class: "o-row" }, closed ? P.chip(K.S.caveat.has(m) ? "fechado com ressalva" : "fechado", "ok") : c && c.complete ? P.chip("pronto pra fechar", "ok") : P.chip("aberto", "warn"), P.confChip(m, ctx))),
+          (() => { const inv = a.investido - a.voltou, fica = F.inc - a.spend - inv; const txt = (F.sob >= 0 ? "guardou " + K.moneyK(F.sob) + (F.inc > 0 ? " (" + K.pct(F.sob / F.inc) + " do que entrou)" : "") : "gastou " + K.moneyK(-F.sob) + " a mais do que entrou") + (F.avg != null ? (F.sob >= F.avg ? ", acima" : ", abaixo") + " da média de 12 meses (" + K.moneyK(F.avg) + ")" : "") + ": " + (inv > 0 ? K.moneyK(inv) + " foram investidos e " : "") + K.moneyK(fica) + (fica >= 0 ? " ficaram na conta." : " saíram do saldo."); return h("p", { class: "d2-verdict " + (F.good ? "good" : "bad") }, txt, F.warn ? h("span", { class: "d2-warn" }, " Ainda vai mudar: " + F.warn + ".") : null); })(),
+          h("div", { class: "s-eq" },
+            kpiF(ctx, "entrou", K.money(F.inc), "pos", d(F.inc, prev.entrouP + prev.rendP), "créditos da conta corrente, sem 'interno', sem o vai-e-vem do CDB e sem o que voltou de cripto. Inclui rendimento do CDB (" + K.money(a.rendP) + ").", Object.assign({}, r0, { flows: ["salario", "renda_outra", "rendimento"] })),
+            h("span", { class: "d3-op" }, "="),
+            kpiF(ctx, "gastou", K.money(a.spend), "neg", d(a.spend, prev.spend, true), "débitos da conta (sem interno e sem CDB) + lançamentos do cartão nas faturas que fecham em " + K.mLabel(m) + " e " + K.mLabel(K.nextM(m)) + " (estornos abatem).", Object.assign({}, r0, { flows: ["gasto"] })),
+            h("span", { class: "d3-op" }, "+"),
+            kpiF(ctx, "investiu", K.money(a.investido - a.voltou), "acc", a.voltou ? "enviou " + K.moneyK(a.investido) + " · voltou " + K.moneyK(a.voltou) : "nada voltou", "débitos 'internos' pra cripto (latam, aibr, gowd, pagali, bifinity), corretora (TED, fundo) e conta sua, menos o que voltou.", Object.assign({}, r0, { flows: ["cripto", "corretora", "conta_sua_saida", "voltou"], internal: true })),
+            h("span", { class: "d3-op" }, "+"),
+            kpiF(ctx, "ficou na conta", K.money(F.inc - a.spend - (a.investido - a.voltou)), F.inc - a.spend - (a.investido - a.voltou) >= 0 ? "pos" : "neg", "guardou (entrou − gastou): " + K.moneyK(F.sob), "entrou − gastou − investiu (líquido). 'Guardou' é entrou − gastou = " + K.money(F.sob) + ": o investido conta como guardado.", null)),
+          a.ambIn > 0 ? h("div", { class: "o-alert warn" }, K.money(a.ambIn) + " vieram de conta sua e não estão em 'entrou'. ", h("b", null, "salário pela outra conta ou resgate?"), " ", P.btn("é salário", async () => { const r = await K.categorize(K.txOfMonth(m).filter((t) => t.flowP === "conta_sua_entrada").map((t) => t.id), { mode: "once", mega: "renda", category: "salario" }); r.ok ? P.toast(ctx, "marcado como salário") : P.toast(ctx, r.why, "err"); }, "sm", { disabled: K.S.lock }), " ", P.btn("é resgate", () => P.toast(ctx, "fica como 'veio de conta sua'"), "ghost sm")) : null,
+          att.length ? h("section", { class: "s-att" }, h("div", { class: "o-row" }, h("h3", { class: "o-h3" }, "pede sua atenção"), h("span", { class: "grow" }), att.length > 3 ? P.btn("ver as " + att.length, () => { st.tab = "caixa"; render(); }, "ghost sm") : null), inboxList(ctx, st, att, render, 3)) : null,
+          h("div", { class: "d2-grid" },
+            h("section", { class: "o-panel" }, h("h3", { class: "o-h3" }, "pra onde foi o dinheiro da conta"), P.waterfall(ctx, m, { onStep: (k) => ctx.showTx(Object.assign({}, r0, { flows: [k], internal: true, acc: ["conta"] })) }), h("div", { class: "o-dim o-small" }, "cartão no mês: " + K.money(a.card) + " · fatura paga na conta: " + K.money(a.faturaPaga))),
+            h("section", { class: "o-panel" }, h("div", { class: "o-row" }, h("h3", { class: "o-h3" }, "o plano"), h("span", { class: "grow" }), P.btn(st.editPlan ? "pronto" : "editar metas", () => { st.editPlan = !st.editPlan; render(); }, "ghost sm")), st.editPlan ? P.planSettings(ctx) : null, P.planBox(ctx, m), h("h4", null, "os pagamentos"), paychecks(ctx, m))),
+          h("section", { class: "o-panel d2-close" }, h("h3", { class: "o-h3" }, "fechar " + K.mLabel(m)), checklist(m)),
+          tabs([["cat", "categorias"], ["lanc", "lançamentos do mês", K.txOfMonth(m).length], ["dias", "dias"], ["docs", "documentos do mês"]], st.sub, (k) => { st.sub = k; st.env = null; render(); }),
+          st.sub === "cat" ? (st.env ? envDetail(ctx, st, st.env, m, () => { st.env = null; render(); }) : envelopes(ctx, m, (mg) => { st.env = mg; render(); })) :
+            st.sub === "lanc" ? P.txTable(ctx, K.filter(K.txOfMonth(m), { internal: true }), { state: st.mtx || (st.mtx = { page: 0, sel: new Set(), sort: "valor", dir: "desc" }), select: true, pageSize: 30, showCount: true }) :
+              st.sub === "dias" ? h("div", { class: "o-two" }, P.heatmap(ctx, m, { day: st.day, onDay: (dd) => { st.day = dd; render(); } }), st.day ? h("div", null, h("h4", null, K.dLabel(st.day)), P.txTable(ctx, K.TX.filter((t) => t.d === st.day && !t.sw), { pageSize: 20, noSrc: true, empty: "nada neste dia" })) : h("p", { class: "o-dim o-small" }, "clique num dia")) :
+                h("div", null, K.docStatus().filter((x) => { const k = x.d.y + "-" + String(x.d.mo).padStart(2, "0"); return k === m || (x.d.t === "fatura" && k === K.nextM(m)); }).map((x) => h("button", { type: "button", class: "d2-doc", on: { click: () => ctx.openDoc(x.d.i) } }, x.d.t === "extrato" ? "extrato " + K.mLabel(m) : "fatura que fecha " + K.dLabel(x.d.s.posting_date), " ", x.r.ok ? P.chip("confere", "ok") : P.chip("não confere", "warn")))));
       };
-      if (this.drawerForm.mode === 'rule') {
-        body.pattern_type = this.drawerForm.pattern_type;
-        body.pattern = this.drawerForm.pattern;
-        body.priority = this.drawerForm.priority;
-      }
-      const res = await fetch(`/api/transactions/${this.drawerTx.id}/categorize`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+      const checklist = (m) => {
+        const c = K.monthCov(m), a = K.agg(m), closed = K.S.closed.has(m), wf = K.waterfall(m);
+        const docs = K.docStatus().filter((x) => { const k = x.d.y + "-" + String(x.d.mo).padStart(2, "0"); return k === m || (x.d.t === "fatura" && k === K.nextM(m)); });
+        const steps = [
+          { done: c && c.complete, t: c && c.complete ? "extrato e as duas faturas estão no ofin" : "baixar: " + (c ? c.miss.map((x) => x.k === "extrato" ? "extrato de " + K.mLabel(x.m) : "fatura que fecha em " + K.mLabel(x.m)).join(", ") : "extrato"), act: c && !c.complete ? P.btn("como", (e) => P.popover(ctx, e.currentTarget, P.pendingBox(ctx, {})), "ghost sm") : null },
+          { done: !a.darkN, t: a.darkN ? a.darkN + " gastos sem destino (" + K.moneyK(a.dark) + ")" : "todo gasto tem destino", act: a.darkN ? P.btn("dar destino", () => ctx.openTx(a.uncategorizedTx[0].id), "sm") : null },
+          { done: docs.length && docs.every((x) => x.r.ok), t: docs.some((x) => !x.r.ok) ? docs.filter((x) => !x.r.ok).length + " documento(s) não conferem com o PDF" : "documentos conferem", act: docs.some((x) => !x.r.ok) ? P.btn("abrir", () => ctx.openDoc(docs.find((x) => !x.r.ok).d.i), "ghost sm") : null },
+          { done: wf.residual === 0, t: wf.residual === 0 ? "a escada fecha com o saldo do banco" : "a escada não fecha com o saldo", act: null },
+        ];
+        const all = steps.every((s) => s.done);
+        return h("div", { class: "d2-steps" }, steps.map((s) => h("div", { class: "d2-step " + (s.done ? "done" : "") }, h("span", { class: "d2-tick" }, s.done ? P.icon("check") : ""), h("span", { class: "grow" }, s.t), s.act)),
+          h("div", { class: "o-row" }, closed ? [P.chip(K.S.caveat.has(m) ? "fechado com ressalva" : "fechado", "ok"), P.btn("reabrir", async () => { const r = await K.closeMonth(m, false); if (!r.ok) P.toast(ctx, r.why, "err"); }, "ghost sm", { disabled: K.S.lock })] : [P.btn(all ? "fechar o mês" : "fechar com ressalva", async () => { const r = await K.closeMonth(m, true, !all); r.ok ? P.toast(ctx, K.mLabel(m) + " fechado") : P.toast(ctx, r.why, "err"); }, all ? "" : "ghost", { disabled: K.S.lock })]));
+      };
+      const ledger = (main) => {
+        const page = h("div", { class: "o-page" });
+        main.append(page);
+        page.append(P.filterBar(ctx, st.F, () => { st.cell = null; st.tx.page = 0; st.cur = 0; render(); }, { id: "s-f", flows: true, compare: false }));
+        page.append(h("details", { class: "s-pivot", open: st.pivotOpen || null, on: { toggle: (e) => (st.pivotOpen = e.target.open) } }, h("summary", null, "pivô grupo × mês (clique numa célula pra filtrar)"), pivot(ctx, st, st.F.preset === "mes" ? K.presetRange("12m", K.S.month) : st.F, (cell) => { st.cell = cell; st.tx.page = 0; st.cur = 0; render(); })));
+        const F2 = st.cell ? Object.assign({}, st.F, { from: st.cell.m + "-01", to: K.monthEnd(st.cell.m), megas: [st.cell.r] }) : st.F;
+        const txs = K.sortTx(K.filter(K.TX, F2), st.tx.sort, st.tx.dir);
+        st.txs = txs;
+        st.cur = Math.min(st.cur, Math.max(0, txs.length - 1));
+        const per = 50, pageRows = txs.slice(st.tx.page * per, st.tx.page * per + per);
+        page.append(h("div", { class: "o-row" }, h("b", null, K.int(txs.length) + " lançamentos" + (st.cell ? " · " + K.megaLabel(st.cell.r) + " em " + K.mLabel(st.cell.m) : "")), st.F.dark ? P.chip("faxina: só os sem destino", "warn") : null, h("span", { class: "o-dim o-small" }, "j/k anda · c categoriza · x marca · e CSV"), h("span", { class: "grow" }), P.btn(st.csv ? "fechar CSV" : "copiar CSV", () => { st.csv = !st.csv; render(); }, "ghost sm")),
+          st.csv ? P.csvBox(ctx, txs) : null,
+          h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense" }, h("tbody", null, pageRows.map((t, i) => { const tr = P.txRow(ctx, t, { sel: st.tx.sel, onSel: render }); if (st.tx.page * per + i === st.cur) tr.classList.add("cursor"); return tr; })))),
+          h("div", { class: "o-pager" }, P.btn("← anterior", () => { st.tx.page = Math.max(0, st.tx.page - 1); render(); }, "ghost sm"), h("span", { class: "o-dim" }, "página " + (st.tx.page + 1) + " de " + Math.max(1, Math.ceil(txs.length / per))), P.btn("próxima →", () => { st.tx.page = Math.min(Math.max(0, Math.ceil(txs.length / per) - 1), st.tx.page + 1); render(); }, "ghost sm")),
+          st.tx.sel.size ? P.bulkBar(ctx, st.tx.sel, render) : null);
+      };
+      const flow = (main) => {
+        const page = h("div", { class: "o-page" });
+        main.append(page);
+        const sk = P.sankey(ctx, { state: st.sk, proposed: true, onLeaf: (mg, cc) => ctx.showTx({ preset: "custom", from: st.sk.from, to: st.sk.to, cats: [mg + "|" + cc] }), onFlow: (fl) => ctx.showTx({ preset: "custom", from: st.sk.from, to: st.sk.to, flows: fl, internal: true }) });
+        if (!st.sk.from) { const r = K.presetRange("12m", K.S.month); sk.setRange(r.from, r.to); }
+        const eq = h("div", { class: "d3-eq" });
+        const drawEq = () => {
+          eq.textContent = "";
+          const rg = K.rangeAgg(st.sk.from, st.sk.to);
+          eq.append(h("div", { class: "d3-t in" }, h("small", null, "entrou"), h("b", { class: "o-num" }, K.moneyK(rg.entrouP + rg.rendP))), h("span", { class: "d3-op" }, "="), h("div", { class: "d3-t out" }, h("small", null, "gastou"), h("b", { class: "o-num" }, K.moneyK(rg.spend))), h("span", { class: "d3-op" }, "+"), h("div", { class: "d3-t inv" }, h("small", null, "investiu (líquido)"), h("b", { class: "o-num" }, K.moneyK(rg.investido - rg.voltou))), h("span", { class: "d3-op" }, "+"), h("div", { class: "d3-t sav" }, h("small", null, "ficou na conta"), h("b", { class: "o-num" }, K.moneyK(rg.entrouP + rg.rendP - rg.spend - (rg.investido - rg.voltou)))), rg.ambIn ? h("span", { class: "d3-amb o-small" }, "e mais " + K.moneyK(rg.ambIn) + " vieram de conta sua (salário ou resgate?) · " + rg.incomplete.length + " de " + rg.months.length + " meses incompletos") : null);
+        };
+        drawEq();
+        player = P.rangePlayer(ctx, { state: st.pst || (st.pst = { lo: Math.max(0, K.months().length - 12), hi: K.months().length - 1, playing: false, speed: 800, mode: "window", loop: true }), onRange: (f, t) => { sk.setRange(f, t); drawEq(); } });
+        page.append(h("h2", { class: "o-h2" }, "fluxo em qualquer período"), eq, player, sk, h("h3", { class: "o-h3" }, "24 meses"), P.bars(ctx, K.months().slice(-24), { rate: true, stackInv: true, proposed: true, onMonth: (x) => ctx.goMonth(x) }));
+      };
+      render();
+      const moveTo = (i) => { st.cur = Math.max(0, Math.min((st.txs || []).length - 1, i)); st.tx.page = Math.floor(st.cur / 50); render(); const r = root.querySelector(".cursor"); r && r.scrollIntoView({ block: "nearest" }); };
+      const unk = P.keys(ctx, {
+        "/": () => { const q = root.querySelector("#s-ask"); q && q.focus(); },
+        Escape: () => { drawer.close(); if (st.ans) { st.ans = null; render(); } },
+        j: () => { if (st.tab === "lanc") moveTo(st.cur + 1); else { K.S.month = K.prevM(K.S.month); st.env = null; K.emit("month"); } },
+        k: () => { if (st.tab === "lanc") moveTo(st.cur - 1); else { const n = K.nextM(K.S.month); if (K.months().includes(n)) { K.S.month = n; st.env = null; K.emit("month"); } } },
+        c: () => { if (st.tab === "lanc" && st.txs && st.txs[st.cur]) ctx.openTx(st.txs[st.cur].id); },
+        x: () => { const t = st.tab === "lanc" && st.txs && st.txs[st.cur]; if (t) { st.tx.sel.has(t.id) ? st.tx.sel.delete(t.id) : st.tx.sel.add(t.id); render(); } },
+        e: () => { if (st.tab === "lanc") { st.csv = !st.csv; render(); } },
+        "g m": () => { st.tab = "mes"; render(); }, "g c": () => { st.tab = "caixa"; render(); }, "g l": () => { st.tab = "lanc"; render(); }, "g f": () => { st.tab = "fluxo"; render(); }, "g d": () => { st.tab = "docs"; st.doc = null; render(); }, "g r": () => { st.tab = "regras"; render(); },
       });
-      if (!res.ok) { alert('falhou'); return; }
-      const data = await res.json();
-      if (data.mode === 'rule') {
-        alert(`regra criada · ${data.affected} transações reclassificadas`);
-      }
-      location.reload();
-    },
-
-    handleKey(ev) {
-      if (ev.target.matches('input,textarea,select')) {
-        if (ev.key === 'Escape') ev.target.blur();
-        return;
-      }
-      if (ev.key === '/') {
-        ev.preventDefault();
-        this.filterOpen = true;
-        this.$nextTick(() => this.$refs.searchInput?.focus());
-        return;
-      }
-      if (ev.key === 'f') { this.filterOpen = !this.filterOpen; return; }
-      if (ev.key === 'Escape') { this.drawerOpen = false; this.filterOpen = false; return; }
-      if (ev.key === 'g') { this.startKbd('g'); return; }
-      if (this.kbdBuffer === 'g') {
-        const map = { d: '/', s: '/sankey', t: '/transactions', p: '/savings', r: '/rules' };
-        if (map[ev.key]) {
-          const qs = buildQuery(readParams());
-          location.href = map[ev.key] + (qs ? '?' + qs : '');
-        }
-        this.kbdBuffer = '';
-      }
-    },
-
-    startKbd(c) {
-      this.kbdBuffer = c;
-      clearTimeout(this.kbdTimer);
-      this.kbdTimer = setTimeout(() => { this.kbdBuffer = ''; }, 1200);
+      const go = (f) => {
+        const where = { mes: "aba mês: frase + equação (ⓘ em cada número)", onde: "mês → escada do saldo; fluxo → sankey com investido", plano: "mês → o plano + os pagamentos (editar metas)", confianca: "mês → chip de confiança, ⓘ, 'ainda vai mudar'; documentos → matriz", semdestino: "mês → pede sua atenção → dar destino; lançamentos em faxina", baixar: "caixa (primeiro cartão) e documentos → baixar agora", buscar: "barra de perguntas no topo (/), pivô em lançamentos, categorias do mês", conferir: "documentos → parede → um documento", regras: "aba regras ('só as com problema' a partir da caixa)", csv: "lançamentos → copiar CSV (tecla e)", visoes: "lançamentos → barra de filtros → visões salvas", atalhos: "/ pergunta · j/k mês (ou linha em lançamentos) · c x e · g m/c/l/f/d/r" };
+        st.doc = null; st.env = null; st.ans = null;
+        if (f === "mes" || f === "plano" || f === "confianca") st.tab = "mes";
+        else if (f === "onde") { st.tab = "mes"; }
+        else if (f === "semdestino") { st.tab = "lanc"; st.F = { preset: "tudo", dark: true }; st.cell = null; }
+        else if (f === "baixar") st.tab = "caixa";
+        else if (f === "buscar") { st.tab = "mes"; st.ans = ask("delivery 2025 vs 2026"); }
+        else if (f === "conferir") { st.tab = "docs"; st.doc = (K.findings().recBad[0] || { d: { i: 0 } }).d.i; }
+        else if (f === "regras") st.tab = "regras";
+        else if (f === "csv") { st.tab = "lanc"; st.csv = true; }
+        else if (f === "visoes") st.tab = "lanc";
+        if (f === "plano") st.editPlan = true;
+        render();
+        return where[f] || where.mes;
+      };
+      return { render, go, teardown: () => { unk(); if (player) player.teardown(); } };
     },
   };
-}
 
-window.ofinShell = ofinShell;
+  function parseRoute(st) {
+    const p = location.pathname.replace(/\/+$/, "") || "/", q = new URLSearchParams(location.search);
+    st.doc = null; st.env = null;
+    let mm;
+    if ((mm = p.match(/^\/m\/(\d{4}-\d{2})$/))) { st.tab = "mes"; if (K.months().includes(mm[1])) K.S.month = mm[1]; }
+    else if (p === "/caixa") st.tab = "caixa";
+    else if (p === "/lancamentos") { st.tab = "lanc"; st.F = { preset: q.get("q") || q.get("dark") || q.get("rule") ? "tudo" : "mes" }; if (st.F.preset === "mes") Object.assign(st.F, K.presetRange("mes", K.S.month)); if (q.get("q")) st.F.q = q.get("q"); if (q.get("dark")) st.F.dark = true; if (q.get("rule")) st.F.rule = +q.get("rule"); }
+    else if (p === "/fluxo") st.tab = "fluxo";
+    else if ((mm = p.match(/^\/documentos\/(.+)$/))) { st.tab = "docs"; const d = K.DOCS.find((x) => x.id === decodeURIComponent(mm[1])); st.doc = d ? d.i : null; }
+    else if (p === "/documentos") st.tab = "docs";
+    else if (p === "/regras") { st.tab = "regras"; if (q.get("q")) st.rules.q = q.get("q"); }
+    else st.tab = "mes";
+  }
+  function routeOf(st) {
+    if (st.tab === "mes") return "/m/" + K.S.month;
+    if (st.tab === "caixa") return "/caixa";
+    if (st.tab === "lanc") return "/lancamentos";
+    if (st.tab === "fluxo") return "/fluxo";
+    if (st.tab === "docs") return st.doc != null && K.DOCS[st.doc] ? "/documentos/" + encodeURIComponent(K.DOCS[st.doc].id) : "/documentos";
+    if (st.tab === "regras") return "/regras";
+    return "/";
+  }
 
-window.ofinBulkSelect = function () {
-  return {
-    selected: new Set(),
-    bulkMega: '', bulkCategory: '', bulkInternal: false,
-    toggle(id) {
-      if (this.selected.has(id)) this.selected.delete(id); else this.selected.add(id);
-      this.selected = new Set(this.selected);
-    },
-    toggleAll(ids) {
-      if (this.selected.size === ids.length) this.selected = new Set();
-      else this.selected = new Set(ids);
-    },
-    has(id) { return this.selected.has(id); },
-    count() { return this.selected.size; },
-    async apply() {
-      if (!this.selected.size) return;
-      if (window.OFIN_READ_ONLY) { alert('somente leitura — instância pública.'); return; }
-      if (!this.bulkMega && !this.bulkCategory && !this.bulkInternal) {
-        alert('escolha mega, categoria, ou interno'); return;
-      }
-      const res = await fetch('/api/transactions/bulk_categorize', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ids: [...this.selected],
-          mega: this.bulkMega || null,
-          category: this.bulkCategory || null,
-          is_internal: this.bulkInternal,
-        }),
-      });
-      if (res.ok) location.reload();
-    },
-  };
-};
+  const root = document.getElementById("app");
+  K.ready.then(() => {
+    const ctx = { root, active: () => true };
+    const inst = APP.build(root, ctx);
+    const st = ctx.st;
+    st.done = loadDone();
+    parseRoute(st);
+    inst.render();
+    if (location.pathname.replace(/\/+$/, "") !== routeOf(st)) history.replaceState(null, "", routeOf(st) + (location.pathname === routeOf(st) ? location.search : ""));
+    K.on(() => { inst.render(); const r = routeOf(st); if (r !== location.pathname) history.pushState(null, "", r); });
+    const sync = () => { const r = routeOf(st); if (r !== location.pathname) history.pushState(null, "", r); };
+    root.addEventListener("click", () => setTimeout(sync, 0));
+    window.addEventListener("popstate", () => { parseRoute(st); inst.render(); });
+    const t = document.querySelector("title");
+    const retitle = () => { t.textContent = "ofin · " + ({ mes: K.mLong(K.S.month), caixa: "caixa", lanc: "lançamentos", fluxo: "fluxo", docs: "documentos", regras: "regras" }[st.tab] || ""); };
+    retitle();
+    K.on(retitle); root.addEventListener("click", () => setTimeout(retitle, 0));
+  }).catch((e) => { root.textContent = ""; root.append(h("div", { class: "o-page" }, P.error(e.message))); });
+})();

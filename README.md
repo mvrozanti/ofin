@@ -12,7 +12,7 @@ Lives at https://ofin.mvr.ac (Authelia-gated).
 
 - **Backend**: FastAPI + SQLAlchemy 2.x async + asyncpg
 - **DB**: PostgreSQL 16
-- **Frontend**: Jinja2 templates + Pluggy Connect widget (CDN JS)
+- **Frontend**: one page (`templates/app.html`) + vanilla JS in `static/` (`kernel.js` engines, `parts.js` components, `app.js` the month sheet and tabs), fed by `GET /api/bundle`; colours follow the desktop wallpaper via `theme.css`/`theme.js` (`--mv-*` tokens)
 - **Sync**: APScheduler (12h) + webhook receiver (`/webhook/pluggy`)
 - **Container**: `python:3.12-slim`
 

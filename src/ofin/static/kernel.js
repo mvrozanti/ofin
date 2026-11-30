@@ -1,0 +1,606 @@
+(function () {
+  "use strict";
+  const K = (window.K = {});
+
+  const MEGA_PT = {
+    renda: "renda", moradia: "moradia", alimentacao: "alimentação", transporte: "transporte", saude: "saúde",
+    assinatura: "assinaturas", compra_loja: "compras (loja)", compra_online: "compras (online)", utilidades: "contas da casa",
+    pessoas: "pessoas", doacao: "doações", transferencia: "transferência sem destino", pix_out: "pix sem destino",
+    saque: "saque", taxas: "taxas", financeiro: "financeiro", internal: "interno", outros: "outros",
+  };
+  const CAT_PT = {
+    salario: "salário", rendimento_cdb: "rendimento CDB", credito_cartao: "crédito cartão", devolucao_pix: "devolução pix",
+    devolucao: "devolução", ressarcimento: "ressarcimento", pix_recebido: "pix recebido", sispag: "sispag",
+    alimentacao: "alimentação", saude: "saúde", farmacia: "farmácia", condominio: "condomínio",
+    transferencia_propria: "entre contas suas", gateway_qr: "pagamento por QR", eletronicos: "eletrônicos",
+    restaurante: "restaurante", delivery_ifood: "delivery (iFood)", delivery: "delivery", fundo_investimento: "fundo de investimento",
+    pagamento_cartao: "pagamento da fatura", pagamento_fatura: "pagamento da fatura", iof: "IOF", mercado: "mercado",
+    padaria: "padaria", gasolina: "gasolina", uber: "Uber", "99taxi": "99", metro: "metrô", estacionamento: "estacionamento",
+    ia: "IA", youtube: "YouTube", namecheap: "domínios", app_social: "app social", duolingo: "Duolingo", spotify: "Spotify",
+    netflix: "Netflix", ifood_club: "iFood Club", github: "GitHub", cloudflare: "Cloudflare", vercel: "Vercel",
+    digitalocean: "DigitalOcean", gofundme: "GoFundMe", vakinha: "Vakinha", gas: "gás", luz: "luz", agua: "água",
+    telefone: "telefone", internet: "internet", boleto_app: "boleto", boleto: "boleto", aluguel: "aluguel",
+    cigarro: "tabacaria/banca", barbearia: "barbearia", shopping: "shopping", amazon: "Amazon", mercado_livre: "Mercado Livre",
+    shopee: "Shopee", shein: "Shein", alipay: "AliExpress/Alipay", aliexpress: "AliExpress", magalu: "Magalu",
+    marketp: "marketplace", dlocal: "dLocal", equipamento: "equipamento", pix_pessoa: "pix pra pessoa",
+    pix_pagamento: "pix pra empresa", ted: "TED", doc: "DOC", saque: "saque", compra_online: "compra online",
+    debito_automatico: "débito automático", latam: "gateway cripto (LATAM)", aibr: "gateway cripto (AIBR)",
+    gowd: "Binance (GOWD)", pagali: "gateway cripto (PAGALI)", bifinity: "Binance (Bifinity)", investimento: "TED p/ corretora",
+    sweep_resgate: "resgate CDB automático", sweep_aplicacao: "aplicação CDB automática", saldo_cdb: "saldo CDB",
+    estorno: "estorno", devolucao_saldo_credor: "devolução de saldo credor", outros: "outros",
+  };
+  K.megaLabel = (m) => MEGA_PT[m || "outros"] || (m || "outros").replace(/_/g, " ");
+  K.catLabel = (m, c) => {
+    if (!c || c === "outros" || c === "uncategorized") return K.megaLabel(m);
+    if (/^pessoa_[a-z]{2}$/i.test(c)) return c.replace("_", " ").replace(/ ([a-z]{2})$/i, (x, y) => " " + y.toUpperCase());
+    return CAT_PT[c] || c.replace(/_/g, " ");
+  };
+
+  const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const MES_LONGO = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  K.mLabel = (m) => { const [y, mo] = m.split("-"); return MES[+mo - 1] + "/" + y; };
+  K.mLong = (m) => { const [y, mo] = m.split("-"); return MES_LONGO[+mo - 1] + " de " + y; };
+  K.dLabel = (d) => { const [y, mo, da] = d.split("-"); return da + "/" + mo + "/" + y; };
+  K.dShort = (d) => { const [, mo, da] = d.split("-"); return da + "/" + mo; };
+  K.nextM = (m) => { let [y, mo] = m.split("-").map(Number); mo++; if (mo === 13) { mo = 1; y++; } return y + "-" + String(mo).padStart(2, "0"); };
+  K.prevM = (m) => { let [y, mo] = m.split("-").map(Number); mo--; if (mo === 0) { mo = 12; y--; } return y + "-" + String(mo).padStart(2, "0"); };
+  K.monthEnd = (m) => { const [y, mo] = m.split("-").map(Number); return m + "-" + String(new Date(y, mo, 0).getDate()).padStart(2, "0"); };
+
+  const nf2 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const nf0 = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+  const nf1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  K.money = (v, opt) => {
+    if (K.S && K.S.hide && !(opt && opt.force)) return "R$ •••";
+    if (v === null || v === undefined || Number.isNaN(v)) return "—";
+    const s = (v < 0 ? "−" : "") + "R$ " + nf2.format(Math.abs(v));
+    return opt && opt.sign && v > 0 ? "+" + s : s;
+  };
+  K.moneyK = (v, opt) => {
+    if (K.S && K.S.hide && !(opt && opt.force)) return "•••";
+    if (v === null || v === undefined || Number.isNaN(v)) return "—";
+    const a = Math.abs(v);
+    const s = a >= 1000 ? nf1.format(a / 1000) + "k" : nf0.format(a);
+    return (v < 0 ? "−" : opt && opt.sign && v > 0 ? "+" : "") + "R$ " + s;
+  };
+  K.pct = (v) => (v === null || v === undefined || !isFinite(v) ? "—" : nf1.format(v * 100) + "%");
+  K.int = (v) => nf0.format(v);
+
+  const strip = (s) => (s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  K.norm = (s) => strip(s).toLowerCase();
+
+  K.DARK = ["pix_out", "transferencia", "outros"];
+  const CRYPTO = ["latam", "aibr", "gowd", "pagali", "bifinity"];
+  const BROKER = ["investimento", "fundo_investimento"];
+  const CRYPTO_RE = /gowd|novadax|aibr|bifinity|latam|pagali|binance/i;
+  K.CRYPTO = CRYPTO;
+
+  const RAW = {};
+  K.RAW = RAW;
+
+  K.S = {
+    lock: false, hide: false, month: null, today: new Date().toISOString().slice(0, 10), user: null,
+    overrides: new Map(), loans: new Map(), notes: new Map(), closed: new Set(), caveat: new Set(), views: [],
+    plan: { cdb: null, btc: null, floor: null, rent: null, fireMonthly: null, budgets: {} },
+    rules: [], log: [],
+  };
+  try { K.S.hide = localStorage.getItem("ofin:hide") === "1"; } catch (e) {}
+  const subs = new Set();
+  K.on = (f) => { subs.add(f); return () => subs.delete(f); };
+  K.emit = (why) => { cache.clear(); subs.forEach((f) => { try { f(why); } catch (e) { console.error(e); } }); };
+  const cache = new Map();
+  const memo = (key, fn) => { if (cache.has(key)) return cache.get(key); const v = fn(); cache.set(key, v); return v; };
+
+  function txSign(at, a) { return at === "CREDIT" ? (a < 0 ? "credit" : "debit") : (a > 0 ? "credit" : "debit"); }
+  K.txSign = txSign;
+
+  function compile(r) {
+    const c = { ...r, pat: (r.pattern || "").toLowerCase() };
+    if (r.pattern_type === "regex") { try { c.re = new RegExp(c.pat, "i"); } catch (e) { c.re = null; c.bad = true; } }
+    return c;
+  }
+  K.compile = compile;
+  function matches(r, dn) {
+    if (r.pattern_type === "exact") return dn === r.pat;
+    if (r.pattern_type === "startswith") return dn.startsWith(r.pat);
+    if (r.pattern_type === "regex") return !!(r.re && r.re.test(dn));
+    return r.pat !== "" && dn.indexOf(r.pat) !== -1;
+  }
+  K.ruleMatches = (r, t) => {
+    const c = r.pat !== undefined ? r : compile(r);
+    if (c.account_type && c.account_type !== t.at) return false;
+    if (c.sign && c.sign !== txSign(t.at, t.a)) return false;
+    return matches(c, t.dn);
+  };
+
+  let compiled = [];
+  function recompile() {
+    compiled = K.S.rules.filter((r) => r.enabled).map(compile).sort((a, b) => a.priority - b.priority || a.id - b.id);
+  }
+  function winner(t) {
+    const sg = txSign(t.at, t.a);
+    for (const r of compiled) {
+      if (r.account_type && r.account_type !== t.at) continue;
+      if (r.sign && r.sign !== sg) continue;
+      if (matches(r, t.dn)) return r;
+    }
+    return null;
+  }
+
+  function classifyAll() {
+    recompile();
+    for (const t of K.TX) {
+      const w = winner(t);
+      t.ruleWin = w ? w.id : null;
+      t.m = t.m0; t.c = t.c0; t.rule = t.r0;
+      t.src = K.S.overrides.has(t.id) ? "manual" : t.r0 != null ? "regra" : "auto";
+      t.internal = t.m === "internal";
+      t.flow = flowOf(t);
+      t.flowSpend = t.flow === "gasto";
+      t.dark = t.flowSpend && (K.DARK.includes(t.m) || !t.m);
+      t.flowP = flowProposed(t);
+    }
+  }
+
+  function flowOf(t) {
+    if (t.at === "BANK") {
+      if (t.sw) return "sweep";
+      if (t.m === "internal") return "interno";
+      return t.a > 0 ? "renda" : "gasto";
+    }
+    if (t.m === "internal") return "interno";
+    return t.a !== 0 ? "gasto" : "zero";
+  }
+  function flowProposed(t) {
+    const f = flowOf(t);
+    if (t.at === "BANK" && !t.sw) {
+      if (f === "interno") {
+        if (t.a < 0 && (CRYPTO.includes(t.c) || BROKER.includes(t.c))) return CRYPTO.includes(t.c) ? "cripto" : "corretora";
+        if (t.a < 0 && t.c === "transferencia_propria") return "conta_sua_saida";
+        if (t.a > 0 && t.c === "transferencia_propria") return "conta_sua_entrada";
+        if (t.a > 0 && (t.c === "estorno" || BROKER.includes(t.c)) && CRYPTO_RE.test(t.ds)) return "voltou";
+        if (t.a > 0 && BROKER.includes(t.c)) return "voltou";
+        if (t.a > 0 && t.c === "estorno") return "estorno";
+        if (t.a < 0 && t.c === "pagamento_cartao") return "fatura_paga";
+        return "interno";
+      }
+      if (f === "renda") {
+        if (t.c === "rendimento_cdb") return "rendimento";
+        if (CRYPTO_RE.test(t.ds)) return "voltou";
+        if (t.c === "salario") return "salario";
+        return "renda_outra";
+      }
+    }
+    return f;
+  }
+
+  K.FLOWS = {
+    salario: { label: "salário", sign: 1, group: "entrou" },
+    renda_outra: { label: "outras entradas", sign: 1, group: "entrou" },
+    rendimento: { label: "rendimento do CDB", sign: 1, group: "entrou" },
+    conta_sua_entrada: { label: "veio de conta sua", sign: 1, group: "ambíguo", q: "salário pela outra conta, ou resgate de BTG/Binance? o extrato não diz" },
+    voltou: { label: "voltou de cripto/corretora", sign: 1, group: "voltou" },
+    estorno: { label: "estornos", sign: 1, group: "entrou" },
+    gasto: { label: "gastos", sign: -1, group: "saiu" },
+    fatura_paga: { label: "fatura do cartão paga", sign: -1, group: "saiu" },
+    cripto: { label: "enviado pra cripto", sign: -1, group: "investido" },
+    corretora: { label: "enviado pra corretora", sign: -1, group: "investido" },
+    conta_sua_saida: { label: "foi pra conta sua", sign: -1, group: "investido", q: "a regra chama de 'interno'; costuma ser BTG ou Binance" },
+    interno: { label: "outros internos", sign: -1, group: "interno" },
+  };
+
+  function docsFor() {
+    const ex = new Map(), fa = new Map();
+    for (const d of K.DOCS) {
+      const k = d.y + "-" + String(d.mo).padStart(2, "0");
+      (d.t === "extrato" ? ex : fa).set(k, d);
+    }
+    return { ex, fa };
+  }
+
+  K.coverage = () => memo("cov", () => {
+    const { ex, fa } = docsFor();
+    if (!ex.size) return { months: [], incomplete: [], ex, fa };
+    const all = [...ex.keys(), ...fa.keys()].sort();
+    let m = all[0];
+    const last = [...ex.keys()].sort().pop();
+    const out = [];
+    while (m <= last) {
+      const miss = [];
+      if (!ex.has(m)) miss.push({ k: "extrato", m });
+      if (!fa.has(m)) miss.push({ k: "fatura_mes", m });
+      if (!fa.has(K.nextM(m))) miss.push({ k: "fatura_seguinte", m: K.nextM(m) });
+      out.push({ month: m, miss, complete: !miss.length, card: !miss.some((x) => x.k !== "extrato") ? "ok" : miss.filter((x) => x.k !== "extrato").length === 2 ? "sem" : "parcial" });
+      m = K.nextM(m);
+    }
+    return { months: out, incomplete: out.filter((x) => !x.complete), ex, fa, first: all[0], last };
+  });
+  K.monthCov = (m) => K.coverage().months.find((x) => x.month === m) || null;
+  K.covReason = (c) => {
+    if (!c || c.complete) return "";
+    const kinds = c.miss.map((x) => x.k);
+    const parts = [];
+    if (kinds.includes("extrato")) parts.push("falta o extrato");
+    const card = kinds.filter((k) => k !== "extrato");
+    const mm = c.month.slice(5);
+    if (card.length === 2) parts.push("sem dados do cartão");
+    else if (card[0] === "fatura_mes") parts.push("falta a fatura que fecha em " + K.mLabel(c.month) + ": compras no cartão até ~12/" + mm + " não aparecem");
+    else if (card[0] === "fatura_seguinte") parts.push("falta a fatura que fecha em " + K.mLabel(K.nextM(c.month)) + ": compras no cartão a partir de ~13/" + mm + " não aparecem");
+    return parts.join("; ");
+  };
+  K.pending = () => memo("pend", () => {
+    const { ex, fa } = K.coverage();
+    const out = [];
+    if (ex.size) {
+      let m = K.nextM([...ex.keys()].sort().pop());
+      while (K.monthEnd(m) < K.S.today) { out.push({ k: "extrato", label: "extrato de " + K.mLong(m), why: "o mês já fechou", where: "site do Itaú → box documentos → Extrato mensal consolidado" }); m = K.nextM(m); }
+      if (m <= K.S.today.slice(0, 7)) out.push({ k: "extrato_futuro", label: "extrato de " + K.mLong(m), why: "sai depois de " + K.dLabel(K.monthEnd(m)), where: "site do Itaú", later: true });
+    }
+    if (fa.size) {
+      const latest = [...fa.keys()].sort().pop();
+      let close = (fa.get(latest).s || {}).next_close_estimated;
+      let guard = 0;
+      while (close && close <= K.S.today && guard++ < 24) {
+        out.push({ k: "fatura", label: "fatura que fecha em " + K.dLabel(close), why: "já fechou", where: "app do Itaú → Cartões → Acessar faturas" });
+        const [y, mo, da] = close.split("-").map(Number);
+        const nm = K.nextM(y + "-" + String(mo).padStart(2, "0"));
+        close = nm + "-" + String(Math.min(da, +K.monthEnd(nm).slice(8))).padStart(2, "0");
+      }
+      if (close) out.push({ k: "fatura_futura", label: "fatura que fecha em " + K.dLabel(close), why: "ainda não fechou", where: "app do Itaú", later: true });
+    }
+    return out;
+  });
+  K.FOLDER = [];
+
+  K.recon = (doc) => {
+    const s = doc.s || {};
+    const txs = K.TX.filter((t) => t.doc === doc.i);
+    const rows = [];
+    const r2 = (x) => Math.round(x * 100) / 100;
+    const row = (label, expected, computed, hint) => {
+      const e = expected === null || expected === undefined ? null : r2(+expected);
+      const c = r2(computed);
+      rows.push({ label, expected: e, computed: c, ok: e === null ? null : Math.abs(e - c) < 0.005, diff: e === null ? 0 : r2(c - e), hint });
+    };
+    if (doc.t === "extrato") {
+      let rc = 0, rd = 0, sc = 0, sd = 0;
+      for (const t of txs) { if (t.sw) { if (t.a > 0) sc += t.a; else sd -= t.a; } else { if (t.a > 0) rc += t.a; else rd -= t.a; } }
+      row("Σ entradas", s.entradas_total, rc, "soma das linhas de crédito, sem o vai-e-vem automático do CDB");
+      row("Σ saídas", s.saidas_total, rd, "soma das linhas de débito, sem o vai-e-vem do CDB");
+      row("Σ aplicações automáticas (CDB)", s.sweep_debit_total, sd, "");
+      row("Σ resgates automáticos (CDB)", s.sweep_credit_total, sc, "");
+      if (s.opening_balance != null && s.closing_balance != null) row("saldo inicial + movimento = saldo final", s.closing_balance, +s.opening_balance + rc - rd, "a cadeia de saldo do mês");
+    } else {
+      let dom = 0, intl = 0, pay = 0;
+      for (const t of txs) { if (t.k === "payment") pay += t.a; else if (t.intl) intl += t.a; else dom += t.a; }
+      const iof = +(s.iof_repasse || 0);
+      row("Σ lançamentos nacionais", s.domestic_subtotal, dom, "compras em reais, como o ofin soma hoje (inclui a linha de IOF)");
+      row("Σ lançamentos internacionais", s.international_subtotal, intl, "compras em dólar convertidas");
+      row("Σ pagamentos", s.payment_amount, pay, "o que você pagou da fatura anterior");
+      if (s.current_charges != null) row("nacional + internacional + IOF = lançamentos atuais", s.current_charges, dom + intl + iof, "o total que o banco imprime");
+    }
+    const bad = rows.filter((r) => r.ok === false);
+    return { rows, ok: !bad.length, bad, txs };
+  };
+
+  K.docStatus = () => memo("docstatus", () => K.DOCS.map((d) => ({ d, r: K.recon(d) })));
+
+  K.txOfMonth = (m) => memo("tom:" + m, () => K.TX.filter((t) => t.d.startsWith(m)));
+
+  K.agg = (m) => memo("agg:" + m, () => {
+    const txs = m === "*" ? K.TX : K.txOfMonth(m);
+    const a = { m, inc: 0, spend: 0, card: 0, bank: 0, dark: 0, darkN: 0, cdbInt: 0, salary: 0, flows: {}, bankFlows: {}, byMega: {}, byCat: {}, n: txs.length, uncategorizedTx: [] };
+    for (const t of txs) {
+      if (t.flow === "renda") { a.inc += t.a; if (t.c === "rendimento_cdb") a.cdbInt += t.a; if (t.c === "salario") a.salary += t.a; }
+      if (t.flow === "gasto") {
+        const v = t.at === "BANK" ? -t.a : t.a;
+        a.spend += v; if (t.at === "CREDIT") a.card += v; else a.bank += v;
+        const mg = t.m || "outros";
+        a.byMega[mg] = (a.byMega[mg] || 0) + v;
+        const ck = mg + "|" + (t.c || "outros");
+        a.byCat[ck] = (a.byCat[ck] || 0) + v;
+        if (t.dark) { a.dark += v; a.darkN++; a.uncategorizedTx.push(t); }
+      }
+      const fp = t.flowP;
+      if (fp && K.FLOWS[fp]) a.flows[fp] = (a.flows[fp] || 0) + (t.at === "BANK" ? t.a : -t.a);
+      if (t.at === "BANK" && fp && K.FLOWS[fp]) a.bankFlows[fp] = (a.bankFlows[fp] || 0) + t.a;
+    }
+    a.net = a.inc - a.spend;
+    a.rate = a.inc > 0 ? Math.max(-1, Math.min(1, a.net / a.inc)) : null;
+    const f = a.flows;
+    a.entrouP = (f.salario || 0) + (f.renda_outra || 0) + (f.estorno || 0);
+    a.rendP = f.rendimento || 0;
+    a.ambIn = f.conta_sua_entrada || 0;
+    a.voltou = f.voltou || 0;
+    a.investido = -((f.cripto || 0) + (f.corretora || 0) + (f.conta_sua_saida || 0));
+    a.cripto = -(f.cripto || 0);
+    a.corretora = -(f.corretora || 0);
+    a.contaSuaSaida = -(f.conta_sua_saida || 0);
+    a.faturaPaga = -(f.fatura_paga || 0);
+    a.sobrouP = a.entrouP + a.rendP - a.spend;
+    a.aporteLiq = a.investido - a.voltou;
+    return a;
+  });
+
+  K.months = () => memo("months", () => {
+    if (!K.TX.length) return [];
+    const first = K.TX[0].d.slice(0, 7), last = K.TX[K.TX.length - 1].d.slice(0, 7);
+    const out = []; let m = first;
+    while (m <= last) { out.push(m); m = K.nextM(m); }
+    return out;
+  });
+  K.latestMonth = () => { const ms = K.months(); return ms.length ? ms[ms.length - 1] : null; };
+  K.latestDate = () => (K.TX.length ? K.TX[K.TX.length - 1].d : null);
+
+  K.balance = (m) => {
+    const { ex } = K.coverage();
+    const d = ex.get(m);
+    if (!d) return null;
+    const s = d.s || {};
+    return { open: s.opening_balance != null ? +s.opening_balance : null, close: s.closing_balance != null ? +s.closing_balance : null, openDate: s.opening_date, closeDate: s.closing_date, cdb: (s.cdb_snapshots || []).map((x) => ({ d: x.date, v: +x.cdb_balance })) };
+  };
+  K.balanceSeries = () => memo("balser", () => {
+    const out = [];
+    for (const d of K.DOCS) if (d.t === "extrato") for (const x of (d.s.cdb_snapshots || [])) out.push({ d: x.date, v: +x.cdb_balance + 1 });
+    out.sort((a, b) => (a.d < b.d ? -1 : 1));
+    return out;
+  });
+
+  K.waterfall = (m) => memo("wf:" + m, () => {
+    const b = K.balance(m);
+    const a = K.agg(m);
+    const f = a.bankFlows;
+    const bankGasto = -K.txOfMonth(m).filter((t) => t.at === "BANK" && t.flow === "gasto").reduce((s, t) => s + t.a, 0);
+    const steps = [
+      { k: "salario", label: "salário", v: f.salario || 0 },
+      { k: "renda_outra", label: "outras entradas", v: (f.renda_outra || 0) + (f.estorno || 0) },
+      { k: "rendimento", label: "rendimento do CDB", v: f.rendimento || 0 },
+      { k: "conta_sua_entrada", label: "veio de conta sua", v: f.conta_sua_entrada || 0, q: true },
+      { k: "voltou", label: "voltou de cripto/corretora", v: f.voltou || 0 },
+      { k: "gasto", label: "gastos na conta", v: -bankGasto },
+      { k: "fatura_paga", label: "fatura do cartão paga", v: f.fatura_paga || 0 },
+      { k: "cripto", label: "enviado pra cripto", v: f.cripto || 0 },
+      { k: "corretora", label: "enviado pra corretora", v: f.corretora || 0 },
+      { k: "conta_sua_saida", label: "foi pra conta sua", v: f.conta_sua_saida || 0, q: true },
+      { k: "interno", label: "outros internos", v: f.interno || 0 },
+    ].filter((x) => Math.abs(x.v) >= 0.005);
+    const sum = steps.reduce((s, x) => s + x.v, 0);
+    const res = b && b.open != null && b.close != null ? Math.round((b.close - (b.open + sum)) * 100) / 100 : null;
+    return { b, steps, sum, residual: res };
+  });
+
+  K.filter = (txs, F) => {
+    const q = F.q ? K.norm(F.q) : null;
+    return txs.filter((t) => {
+      if (F.from && t.d < F.from) return false;
+      if (F.to && t.d > F.to) return false;
+      if (F.acc && F.acc.length && !F.acc.includes(t.at === "BANK" ? "conta" : "cartao")) return false;
+      if (F.megas && F.megas.length && !F.megas.includes(t.m || "outros")) return false;
+      if (F.cats && F.cats.length && !F.cats.includes((t.m || "outros") + "|" + (t.c || "outros"))) return false;
+      if (F.flows && F.flows.length && !F.flows.includes(t.flowP)) return false;
+      if (!F.internal && t.flow === "interno" && !(F.flows && F.flows.length)) return false;
+      if (!F.sweep && t.sw) return false;
+      if (F.dark && !t.dark) return false;
+      if (F.rule != null && t.rule !== F.rule) return false;
+      if (F.src && t.src !== F.src) return false;
+      if (q && t.dn.indexOf(q) === -1 && K.norm(K.catLabel(t.m, t.c)).indexOf(q) === -1) return false;
+      return true;
+    });
+  };
+  K.sortTx = (txs, by, dir) => {
+    const s = txs.slice();
+    const d = dir === "asc" ? 1 : -1;
+    if (by === "valor") s.sort((a, b) => (Math.abs(a.a) - Math.abs(b.a)) * d || (a.d < b.d ? 1 : -1));
+    else if (by === "desc") s.sort((a, b) => a.ds.localeCompare(b.ds) * d);
+    else if (by === "cat") s.sort((a, b) => K.catLabel(a.m, a.c).localeCompare(K.catLabel(b.m, b.c)) * d);
+    else s.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.ix - b.ix) * d);
+    return s;
+  };
+  K.spendOf = (t) => (t.flow === "gasto" ? (t.at === "BANK" ? -t.a : t.a) : 0);
+
+  K.PRESETS = [
+    { k: "mes", label: "mês" }, { k: "3m", label: "3 meses" }, { k: "6m", label: "6 meses" }, { k: "12m", label: "12 meses" },
+    { k: "ano", label: "este ano" }, { k: "tudo", label: "tudo" }, { k: "custom", label: "datas…" },
+  ];
+  K.presetRange = (k, anchorMonth) => {
+    const am = anchorMonth || K.latestMonth();
+    if (!am) return { from: null, to: null, label: "sem dados" };
+    const back = (n) => { let m = am; for (let i = 1; i < n; i++) m = K.prevM(m); return m; };
+    const to = K.monthEnd(am);
+    const lab = (f) => K.mLabel(f) + (f === am ? "" : " → " + K.mLabel(am));
+    if (k === "mes") return { from: am + "-01", to, label: K.mLong(am) };
+    if (k === "3m") return { from: back(3) + "-01", to, label: lab(back(3)) };
+    if (k === "6m") return { from: back(6) + "-01", to, label: lab(back(6)) };
+    if (k === "12m") return { from: back(12) + "-01", to, label: lab(back(12)) };
+    if (k === "ano") return { from: am.slice(0, 4) + "-01-01", to, label: "jan → " + K.mLabel(am) };
+    return { from: null, to: null, label: "tudo (" + K.mLabel(K.months()[0]) + " → " + K.mLabel(am) + ")" };
+  };
+
+  K.rangeAgg = (from, to) => {
+    const ms = K.months().filter((m) => (!from || K.monthEnd(m) >= from) && (!to || m + "-01" <= to));
+    const t = { inc: 0, spend: 0, net: 0, dark: 0, darkN: 0, investido: 0, voltou: 0, entrouP: 0, rendP: 0, ambIn: 0, sobrouP: 0, card: 0, months: ms, incomplete: [] };
+    for (const m of ms) {
+      const a = K.agg(m);
+      for (const k of ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card"]) t[k] += a[k];
+      const c = K.monthCov(m); if (c && !c.complete) t.incomplete.push(c);
+    }
+    t.rate = t.inc > 0 ? t.net / t.inc : null;
+    return t;
+  };
+
+  K.confidence = (m) => {
+    const c = K.monthCov(m);
+    const a = K.agg(m);
+    const issues = [];
+    if (!c) issues.push({ sev: "err", k: "sem_extrato", t: "sem extrato deste mês" });
+    else if (!c.complete) issues.push({ sev: c.card === "sem" ? "err" : "warn", k: "cobertura", t: K.covReason(c) });
+    if (a.salary === 0 && a.ambIn > 1000) issues.push({ sev: "warn", k: "renda_escondida", t: "nenhum salário reconhecido, mas " + K.moneyK(a.ambIn) + " veio de conta sua" });
+    if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: a.darkN + " gasto(s) sem destino somando " + K.moneyK(a.dark) });
+    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra cripto/corretora/conta sua (hoje invisível)" });
+    const wf = K.waterfall(m);
+    if (wf.residual !== null && Math.abs(wf.residual) >= 0.01) issues.push({ sev: "err", k: "nao_bate", t: "o saldo não fecha: sobra " + K.money(wf.residual) + " sem explicação" });
+    const ex = K.coverage().ex.get(m);
+    if (ex) { const r = K.recon(ex); if (!r.ok) issues.push({ sev: "err", k: "recon", t: "o extrato não confere com o PDF (" + r.bad.length + " linha(s))" }); }
+    const level = issues.some((x) => x.sev === "err") ? "baixa" : issues.some((x) => x.sev === "warn") ? "média" : "alta";
+    return { level, issues, cov: c };
+  };
+
+  K.api = async (method, path, body) => {
+    const res = await fetch(path, { method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) return { ok: false, why: (data && (data.detail || data.error)) || "o servidor recusou (" + res.status + ")" };
+    return Object.assign({ ok: true }, data || {});
+  };
+  K.snapshot = () => new Map(K.TX.map((t) => [t.id, t.m + "|" + t.c]));
+  K.changedSince = (snap) => K.TX.filter((t) => snap.get(t.id) !== t.m + "|" + t.c).length;
+  K.write = async (method, path, body, label) => {
+    if (K.S.lock) return { ok: false, why: "somente leitura: entre pra editar" };
+    const snap = K.snapshot();
+    const r = await K.api(method, path, body);
+    if (!r.ok) return r;
+    await K.reload();
+    r.changed = K.changedSince(snap);
+    if (label) K.S.log.unshift({ when: Date.now(), t: label + (r.changed ? " · " + r.changed + " lançamentos mudaram" : "") });
+    return r;
+  };
+  K.categorize = async (ids, body) => {
+    if (body.mode === "rule") {
+      if (ids.length) return K.write("POST", "/api/transactions/" + encodeURIComponent(ids[0]) + "/categorize", body, "regra criada");
+      const r = await K.write("POST", "/api/rules", body, "regra criada");
+      if (r.ok) r.affected = r.changed;
+      return r;
+    }
+    if (body.mode === "clear") return K.write("POST", "/api/transactions/" + encodeURIComponent(ids[0]) + "/categorize", { mode: "clear" }, "manual desfeito");
+    if (ids.length === 1) { const r = await K.write("POST", "/api/transactions/" + encodeURIComponent(ids[0]) + "/categorize", Object.assign({}, body, { mode: "once" }), "categorizado à mão"); if (r.ok) r.affected = 1; return r; }
+    const r = await K.write("POST", "/api/transactions/bulk_categorize", { ids, mega: body.mega, category: body.category, is_internal: body.is_internal || null }, "categorizados à mão: " + ids.length);
+    if (r.ok) r.affected = ids.length;
+    return r;
+  };
+  K.previewRule = (r) => {
+    if (!r.pattern) return { n: 0, txs: [], changes: 0, conflicts: [] };
+    const c = compile({ ...r, pattern: (r.pattern || "").toLowerCase() });
+    const hits = K.TX.filter((t) => K.ruleMatches(c, t));
+    const prio = r.priority || 50;
+    let changes = 0; const conflicts = new Map();
+    for (const t of hits) {
+      if (K.S.overrides.has(t.id)) continue;
+      const w = t.ruleWin != null ? K.S.rules.find((x) => x.id === t.ruleWin) : null;
+      if (w && (w.priority < prio || (w.priority === prio && w.id < 1e9))) { conflicts.set(w.id, (conflicts.get(w.id) || 0) + 1); continue; }
+      if ((r.is_internal ? "internal" : r.mega) !== t.m || r.category !== t.c) changes++;
+    }
+    return { n: hits.length, txs: hits, changes, conflicts: [...conflicts.entries()].map(([id, n]) => ({ rule: K.S.rules.find((x) => x.id === id), n })) };
+  };
+  K.ruleOp = async (op, id, patch) => {
+    const r = K.S.rules.find((x) => x.id === id);
+    if (!r) return { ok: false, why: "regra não encontrada" };
+    let res;
+    if (op === "toggle") res = await K.write("PATCH", "/api/rules/" + id, { enabled: !r.enabled }, "regra #" + id + (r.enabled ? " desligada" : " ligada"));
+    else if (op === "delete") res = await K.write("DELETE", "/api/rules/" + id, null, "regra #" + id + " apagada");
+    else res = await K.write("PATCH", "/api/rules/" + id, patch, "regra #" + id + " editada");
+    if (res.ok) res.changed = res.changed || 0;
+    return res;
+  };
+  K.recategorizeAll = async () => { const r = await K.write("POST", "/api/recategorize", null, "recategorizado"); if (r.ok) { r.n = r.updated; r.skipped = r.skipped_overrides; } return r; };
+  K.closeMonth = (m, closed, caveat) => K.write("PUT", "/api/months/" + m + "/close", { closed, caveat: !!caveat }, K.mLabel(m) + (closed ? " fechado" : " reaberto"));
+  K.savePlan = (plan) => K.write("PUT", "/api/plan", plan, "metas salvas");
+  K.saveBudget = (mega, amount) => K.write("PUT", "/api/budgets/" + encodeURIComponent(mega), { amount: amount || null }, "limite de " + K.megaLabel(mega) + " salvo");
+  K.ruleStats = () => memo("rulestats", () => {
+    const n = new Map();
+    for (const t of K.TX) if (t.rule != null) n.set(t.rule, (n.get(t.rule) || 0) + 1);
+    const dup = new Map();
+    for (const r of K.S.rules) { const k = [r.pattern_type, r.pattern, r.account_type, r.sign].join("|"); dup.set(k, (dup.get(k) || []).concat(r.id)); }
+    const shadowed = new Map();
+    for (const r of K.S.rules) {
+      if (!r.enabled) continue;
+      const c = compile(r);
+      const hits = K.TX.filter((t) => K.ruleMatches(c, t));
+      if (hits.length && !n.get(r.id)) shadowed.set(r.id, hits.length);
+    }
+    return { matches: n, dups: [...dup.values()].filter((x) => x.length > 1), shadowed };
+  });
+
+  K.csv = (txs) => {
+    const esc = (s) => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"';
+    const lines = ["data,conta,valor,fluxo,grupo,categoria,origem,descricao"];
+    for (const t of txs) lines.push([t.d, t.at === "BANK" ? "conta" : "cartao", t.a.toFixed(2), t.flowP, K.megaLabel(t.m), esc(K.catLabel(t.m, t.c)), t.src, esc(t.ds)].join(","));
+    return lines.join("\n");
+  };
+
+  K.views = {
+    load() { try { K.S.views = JSON.parse(localStorage.getItem("ofin-deck:views") || "[]"); } catch (e) { K.S.views = []; } },
+    save(v) { K.S.views = K.S.views.filter((x) => x.name !== v.name).concat(v); try { localStorage.setItem("ofin-deck:views", JSON.stringify(K.S.views)); } catch (e) {} K.emit("views"); },
+    del(name) { K.S.views = K.S.views.filter((x) => x.name !== name); try { localStorage.setItem("ofin-deck:views", JSON.stringify(K.S.views)); } catch (e) {} K.emit("views"); },
+  };
+
+  K.loanMark = (id) => K.write("POST", "/api/loans/toggle", { tx_id: id }, "empréstimo marcado/desmarcado");
+
+  K.events = () => memo("events", () => {
+    const ev = [];
+    for (const t of K.TX) {
+      if (t.flowP === "salario" && t.a > 1000) ev.push({ d: t.d, k: "salario", v: t.a, t });
+      else if (t.m === "moradia" && t.c === "aluguel") ev.push({ d: t.d, k: "aluguel", v: t.a, t });
+      else if ((t.flowP === "cripto" || t.flowP === "corretora" || t.flowP === "conta_sua_saida") && t.a < -300) ev.push({ d: t.d, k: "investido", v: t.a, t });
+      else if (t.flowP === "voltou" && t.a > 300) ev.push({ d: t.d, k: "voltou", v: t.a, t });
+      else if (t.flow === "gasto" && K.spendOf(t) > 1500) ev.push({ d: t.d, k: "grande", v: -K.spendOf(t), t });
+    }
+    return ev;
+  });
+
+  K.findings = () => memo("findings", () => {
+    const ms = K.months();
+    const zeroInc = ms.filter((m) => { const a = K.agg(m); return a.salary === 0 && a.ambIn > 1000; });
+    const cov = K.coverage();
+    const noCard = cov.months.filter((c) => c.card === "sem").length;
+    const bigInv = ms.map((m) => ({ m, v: K.agg(m).investido })).sort((a, b) => b.v - a.v)[0];
+    const recBad = K.docStatus().filter((x) => !x.r.ok);
+    const last = K.latestMonth();
+    const bal = last ? K.balance(last) : null;
+    const selfIn = {};
+    for (const t of K.TX) if (t.flowP === "conta_sua_entrada") { const k = K.norm(t.ds).replace(/-?\d{2}\/\d{2}$/, "").trim(); selfIn[k] = (selfIn[k] || 0) + 1; }
+    const selfPattern = Object.entries(selfIn).sort((a, b) => b[1] - a[1]).map(([k]) => k)[0] || null;
+    return { zeroInc, noCard, bigInv, recBad, bal, last, selfPattern };
+  });
+
+  K.load = () => {
+    const D = K.RAW;
+    K.TX = D.tx.map((r, ix) => ({ ix, id: r[0], d: r[1], at: r[2] ? "CREDIT" : "BANK", a: r[3], m0: r[4] || "outros", c0: r[5] || "outros", r0: r[6], ds: r[7] || "", sw: !!r[8], ji: !!r[9], k: r[10], intl: !!r[11], fx: r[12], doc: r[13], b: r[14] }));
+    for (const t of K.TX) t.dn = K.norm(t.ds);
+    K.DOCS = D.docs.map((d, i) => ({ ...d, i }));
+    K.S.rules = D.rules.map((r) => ({ ...r }));
+    K.S.overrides = new Map((D.overrides || []).map((o) => [o.id, o]));
+    K.S.notes = new Map((D.overrides || []).filter((o) => o.note).map((o) => [o.id, o.note]));
+    K.S.loans = new Map((D.loans || []).map((id) => [id, true]));
+    K.S.closed = new Set((D.closed || []).map((c) => c.m));
+    K.S.caveat = new Set((D.closed || []).filter((c) => c.caveat).map((c) => c.m));
+    K.S.plan = Object.assign({}, D.plan || {}, { budgets: D.budgets || {} });
+    K.S.today = D.today || K.S.today;
+    K.S.user = D.user || null;
+    K.S.lock = !D.can_write;
+    K.VICTIM = null;
+    cache.clear();
+    classifyAll();
+    if (!K.S.month || !K.months().includes(K.S.month)) K.S.month = K.latestMonth();
+  };
+
+  K.reload = async () => {
+    const res = await fetch("/api/bundle", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) throw new Error("o servidor respondeu " + res.status);
+    const d = await res.json();
+    for (const k of Object.keys(RAW)) delete RAW[k];
+    Object.assign(RAW, d);
+    K.load();
+    K.emit("reload");
+  };
+
+  K.reclassify = classifyAll;
+
+  K.ready = fetch("/api/bundle", { credentials: "same-origin", cache: "no-store" }).then((r) => {
+    if (!r.ok) throw new Error("o servidor respondeu " + r.status + (r.status === 403 ? ": entre pelo login" : ""));
+    return r.json();
+  }).then((d) => {
+    Object.assign(RAW, d);
+    K.views.load();
+    K.load();
+    return K;
+  });
+})();

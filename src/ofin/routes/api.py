@@ -18,7 +18,7 @@ from ..models import (
     TransactionOverride,
     TransactionTag,
 )
-from ..parsers.categorize_engine import apply_rules_to_all
+from ..parsers.categorize_engine import apply_rules_to_all, reclassify_tx
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -237,6 +237,8 @@ async def categorize_tx(
     note = payload.get("note")
     if not mega and not category and is_internal is None and mode == "once":
         raise HTTPException(400, "no fields to update")
+    if is_internal and mode == "once":
+        mega = "internal"
 
     if mode == "once":
         ov = await s.get(TransactionOverride, tx_id)
@@ -294,6 +296,9 @@ async def categorize_tx(
         ov = await s.get(TransactionOverride, tx_id)
         if ov:
             await s.delete(ov)
+            await s.flush()
+        acct = await s.get(Account, tx.account_id)
+        await reclassify_tx(s, tx, (acct.type if acct else None) or "BANK")
         await s.commit()
         return {"ok": True, "mode": "clear"}
 
@@ -310,6 +315,8 @@ async def bulk_categorize(payload: dict = Body(...), s: AsyncSession = Depends(s
         raise HTTPException(400, "no ids")
     if not (mega or category or is_internal is not None):
         raise HTTPException(400, "no fields to update")
+    if is_internal:
+        mega = "internal"
     now = datetime.now(timezone.utc)
     for tx_id in ids:
         tx = await s.get(Transaction, tx_id)
