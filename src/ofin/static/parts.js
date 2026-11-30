@@ -107,7 +107,7 @@
       h("td", { class: "o-num o-dim" }, K.dShort(t.d), h("span", { class: "o-yr" }, "/" + t.d.slice(2, 4))),
       h("td", { class: "o-acc" }, t.at === "BANK" ? "conta" : "cartão"),
       h("td", { class: "o-desc" }, h("span", null, t.ds), t.fx ? h("span", { class: "o-fx" }, " " + t.fx[0] + " " + t.fx[1]) : null),
-      h("td", { class: "o-cat" }, t.dark ? P.chip("sem destino", "warn") : null, h("span", null, K.catLabel(t.m, t.c)), " ", P.flowBadge(t), t.flow === "gasto" && t.at === "BANK" && t.a > 0 ? P.chip(t.refundOf ? "abate " + K.catLabel(t.refundOf.m, t.refundOf.c) + " de " + K.dShort(t.refundOf.d) : "devolução", "ok") : null, K.S.loans.has(t.id) ? P.chip("a receber", "acc") : null),
+      h("td", { class: "o-cat" }, t.dark ? P.chip("sem destino", "warn") : null, h("span", null, K.catLabel(t.m, t.c)), " ", P.flowBadge(t), t.flow === "gasto" && ((t.at === "BANK" && t.a > 0) || (t.at === "CREDIT" && t.a < 0)) ? P.chip(t.refundTax ? "devolve IOF" : t.refundOf ? "devolve " + K.catLabel(t.refundOf.m, t.refundOf.c) + " de " + K.dShort(t.refundOf.d) + (t.refundExact ? "" : " (provável)") : "devolução", "ok") : null, K.S.loans.has(t.id) ? P.chip("a receber", "acc") : null),
       h("td", { class: "o-r" }, P.money(t.at === "BANK" ? t.a : -t.a)),
       opts && opts.noSrc ? null : h("td", { class: "o-src" }, P.srcBadge(t)));
     return tr;

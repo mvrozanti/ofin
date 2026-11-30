@@ -65,8 +65,23 @@ SHOPPING_ONLINE = (
 ENTERTAINMENT = ("cinemark", "ingresso", "ingresse", "kinoplex")
 
 
+def _token_re(token: str) -> re.Pattern:
+    word = token.strip()
+    whole = token.endswith(" ") or len(word) <= 4
+    return re.compile(r"(?<![a-z])" + re.escape(word) + (r"(?![a-z])" if whole else ""))
+
+
+_TOKEN_RE: dict[str, re.Pattern] = {}
+
+
 def _matches(desc_norm: str, tokens) -> bool:
-    return any(t in desc_norm for t in tokens)
+    for t in tokens:
+        rx = _TOKEN_RE.get(t)
+        if rx is None:
+            rx = _TOKEN_RE[t] = _token_re(t)
+        if rx.search(desc_norm):
+            return True
+    return False
 
 
 def classify_extrato(desc: str, desc_norm: str | None = None) -> tuple[str, bool, bool, bool]:

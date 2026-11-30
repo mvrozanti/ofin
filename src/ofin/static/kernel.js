@@ -25,7 +25,7 @@
     marketp: "marketplace", dlocal: "dLocal", equipamento: "equipamento", pix_pessoa: "pix pra pessoa",
     pix_pagamento: "pix pra empresa", ted: "TED", doc: "DOC", saque: "saque", compra_online: "compra online",
     debito_automatico: "débito automático", latam: "gateway cripto (LATAM)", aibr: "gateway cripto (AIBR)",
-    gowd: "Binance (GOWD)", pagali: "gateway cripto (PAGALI)", bifinity: "Binance (Bifinity)", investimento: "TED p/ corretora",
+    gowd: "Binance (GOWD)", pagali: "gateway cripto (PAGALI)", bifinity: "Binance (Bifinity)", novadax: "NovaDAX (cripto)", roupas: "roupas", governo: "governo (taxas e multas)", investimento: "TED p/ corretora",
     sweep_resgate: "resgate CDB automático", sweep_aplicacao: "aplicação CDB automática", saldo_cdb: "saldo CDB",
     estorno: "estorno", devolucao_saldo_credor: "devolução de saldo credor", outros: "outros",
   };
@@ -69,7 +69,7 @@
   K.norm = (s) => strip(s).toLowerCase();
 
   K.DARK = ["pix_out", "transferencia", "outros"];
-  const CRYPTO = ["latam", "aibr", "gowd", "pagali", "bifinity"];
+  const CRYPTO = ["latam", "aibr", "gowd", "pagali", "bifinity", "novadax"];
   const BROKER = ["investimento", "fundo_investimento"];
   const CRYPTO_RE = /gowd|novadax|aibr|bifinity|latam|pagali|binance/i;
   K.CRYPTO = CRYPTO;
@@ -146,18 +146,33 @@
 
   function matchRefunds() {
     const debits = K.TX.filter((t) => t.at === "BANK" && t.flow === "gasto" && t.a < 0);
+    const purchases = K.TX.filter((t) => t.at === "CREDIT" && t.flow === "gasto" && t.a > 0);
     for (const t of K.TX) {
+      if (t.at !== "CREDIT" || t.flow !== "gasto" || t.a >= 0) continue;
+      const day = Date.parse(t.d), cents = Math.round(-t.a * 100);
+      const within = (x, days) => { const dx = Date.parse(x.d); return dx <= day && day - dx <= days * 864e5; };
+      t.refundTax = /\biof\b/.test(t.dn);
+      t.refundOf = null; t.refundExact = false;
+      if (t.refundTax) continue;
+      const key = t.dn.replace(/^(cancelamento|estorno|credito)\S*\s*(parcial|de|da|do|compra)?\s*/g, "").replace(/[^a-z0-9]/g, "").slice(0, 5);
+      const exact = purchases.filter((x) => within(x, 60) && Math.round(x.a * 100) === cents).pop();
+      const same = key.length >= 3 ? purchases.filter((x) => within(x, 90) && x.dn.replace(/[^a-z0-9]/g, "").startsWith(key)).pop() : null;
+      t.refundOf = exact || same || purchases.filter((x) => within(x, 10) && x.a > -t.a).pop() || null;
+      t.refundExact = !!(exact || same);
+    }
+    for (const t of K.TX) {
+      if (t.at === "CREDIT") continue;
       t.refundOf = null;
       if (!(t.flow === "gasto" && t.at === "BANK" && t.a > 0)) continue;
       const day = Date.parse(t.d), cents = Math.round(t.a * 100);
       const within = (x, days) => { const dx = Date.parse(x.d); return dx <= day && day - dx <= days * 864e5; };
-      let hit = debits.filter((x) => within(x, 40) && Math.round(-x.a * 100) === cents).pop();
-      if (!hit) hit = debits.filter((x) => within(x, 3) && -x.a > t.a).pop();
-      t.refundOf = hit || null;
+      const hit = debits.filter((x) => within(x, 40) && Math.round(-x.a * 100) === cents).pop();
+      t.refundExact = !!hit;
+      t.refundOf = hit || debits.filter((x) => within(x, 3) && -x.a > t.a).pop() || null;
     }
   }
-  K.spendMega = (t) => (t.refundOf ? t.refundOf.m : t.m === "renda" ? "outros" : t.m) || "outros";
-  K.spendCat = (t) => (t.refundOf ? t.refundOf.c : t.m === "renda" ? "devolucao" : t.c) || "outros";
+  K.spendMega = (t) => (t.refundTax ? "taxas" : t.refundOf ? t.refundOf.m : t.m === "renda" ? "outros" : t.m) || "outros";
+  K.spendCat = (t) => (t.refundTax ? "iof" : t.refundOf ? t.refundOf.c : t.m === "renda" ? "devolucao" : t.c) || "outros";
 
   function markOwnSalary() {
     const salMonths = new Set(K.TX.filter((t) => t.flowP === "salario" && t.a > 0).map((t) => t.d.slice(0, 7)));
