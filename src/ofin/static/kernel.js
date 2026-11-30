@@ -6,7 +6,7 @@
     renda: "renda", moradia: "moradia", alimentacao: "alimentação", transporte: "transporte", saude: "saúde",
     assinatura: "assinaturas", compra_loja: "compras (loja)", compra_online: "compras (online)", utilidades: "contas da casa",
     pessoas: "pessoas", doacao: "doações", transferencia: "transferência sem destino", pix_out: "pix sem destino",
-    saque: "saque", taxas: "taxas", financeiro: "financeiro", internal: "interno", outros: "outros",
+    saque: "saque", taxas: "taxas", financeiro: "financeiro", internal: "interno", emprestimo: "empréstimos", outros: "outros",
   };
   const CAT_PT = {
     salario: "salário", rendimento_cdb: "rendimento CDB", credito_cartao: "crédito cartão", devolucao_pix: "devolução pix",
@@ -180,6 +180,7 @@
   function flowOf(t) {
     if (t.at === "BANK") {
       if (t.sw) return "sweep";
+      if (t.m === "emprestimo" || K.S.loans.has(t.id)) return "emprestimo";
       if (t.m === "internal") return "interno";
       if (isRefund(t)) return "gasto";
       return t.a > 0 ? "renda" : "gasto";
@@ -189,6 +190,7 @@
   }
   function flowProposed(t) {
     const f = flowOf(t);
+    if (f === "emprestimo") return t.a < 0 ? "emprestou" : "devolveram";
     if (t.at === "BANK" && !t.sw) {
       if (f === "interno") {
         if (t.a < 0 && (CRYPTO.includes(t.c) || BROKER.includes(t.c))) return CRYPTO.includes(t.c) ? "cripto" : "corretora";
@@ -223,6 +225,8 @@
     cripto: { label: "enviado pra cripto", sign: -1, group: "investido" },
     corretora: { label: "enviado pra corretora", sign: -1, group: "investido" },
     conta_sua_saida: { label: "foi pra outra conta sua", sign: -1, group: "investido", q: "PIX pra outra conta no seu nome (BTG, Binance…); conta como investido" },
+    emprestou: { label: "emprestou", sign: -1, group: "emprestimo", q: "dinheiro que alguém te deve; não é gasto" },
+    devolveram: { label: "te devolveram (empréstimo)", sign: 1, group: "emprestimo" },
     interno: { label: "outros internos", sign: -1, group: "interno" },
   };
 
@@ -324,6 +328,16 @@
 
   K.docStatus = () => memo("docstatus", () => K.DOCS.map((d) => ({ d, r: K.recon(d) })));
 
+  K.loansOpen = (upTo) => {
+    const per = {};
+    for (const t of K.TX) {
+      if (t.flow !== "emprestimo" || (upTo && t.d > upTo)) continue;
+      const who = t.m === "emprestimo" ? t.c : K.catLabel(t.m, t.c);
+      const p = per[who] || (per[who] = { who, open: 0, since: t.d });
+      p.open -= t.a;
+    }
+    return Object.values(per).filter((p) => p.open > 0.005).sort((a, b) => b.open - a.open);
+  };
   K.txOfMonth = (m) => memo("tom:" + m, () => K.TX.filter((t) => t.d.startsWith(m)));
   K.txOfComp = (m) => memo("toc:" + m, () => K.TX.filter((t) => t.cm === m));
   K.compMonth = (t) => (t.m === "moradia" && +t.d.slice(8) >= 25 ? K.nextM(t.d.slice(0, 7)) : t.d.slice(0, 7));
@@ -365,7 +379,10 @@
     a.investLiq = a.investido - a.voltou - a.ambIn;
     a.outrosInt = bf.interno || 0;
     a.guardou = a.entrouP + a.rendP - a.gastou;
-    a.saldoVar = a.guardou - a.investLiq + a.outrosInt;
+    a.emprestou = -(bf.emprestou || 0);
+    a.devolveram = bf.devolveram || 0;
+    a.emprestLiq = a.emprestou - a.devolveram;
+    a.saldoVar = a.guardou - a.investLiq - a.emprestLiq + a.outrosInt;
     a.sobrouP = a.guardou;
     a.aporteLiq = a.investLiq;
     a.noIncome = a.entrouP + a.rendP < 1000;
@@ -414,6 +431,8 @@
       { k: "cripto", label: "enviado pra cripto", v: f.cripto || 0 },
       { k: "corretora", label: "enviado pra corretora", v: f.corretora || 0 },
       { k: "conta_sua_saida", label: "foi pra outra conta sua", v: f.conta_sua_saida || 0, q: true },
+      { k: "emprestou", label: "emprestou", v: f.emprestou || 0 },
+      { k: "devolveram", label: "te devolveram (empréstimo)", v: f.devolveram || 0 },
       { k: "interno", label: "outros internos", v: f.interno || 0 },
     ].filter((x) => Math.abs(x.v) >= 0.005);
     const sum = steps.reduce((s, x) => s + x.v, 0);
@@ -470,7 +489,7 @@
 
   K.rangeAgg = (from, to) => {
     const ms = K.months().filter((m) => (!from || K.monthEnd(m) >= from) && (!to || m + "-01" <= to));
-    const keys = ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card", "gastou", "guardou", "investLiq", "saldoVar", "faturaPaga", "gastoConta", "salaryOwn", "outrosInt"];
+    const keys = ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card", "gastou", "guardou", "investLiq", "saldoVar", "faturaPaga", "gastoConta", "salaryOwn", "outrosInt", "emprestou", "devolveram", "emprestLiq"];
     const t = { months: ms, incomplete: [] };
     for (const k of keys) t[k] = 0;
     for (const m of ms) {

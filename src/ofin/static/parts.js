@@ -92,7 +92,7 @@
   P.flowBadge = (t) => {
     const f = K.FLOWS[t.flowP];
     if (!f || t.flowP === "gasto") return null;
-    const tone = { entrou: "ok", voltou: "ok", investido: "acc", ambíguo: "warn", saiu: "", interno: "ghost" }[f.group] || "";
+    const tone = { entrou: "ok", voltou: "ok", investido: "acc", emprestimo: "acc", ambíguo: "warn", saiu: "", interno: "ghost" }[f.group] || "";
     return P.chip(f.label, tone, f.q || null);
   };
 
@@ -141,7 +141,7 @@
     return wrap;
   };
 
-  P.megaOptions = () => Object.keys({ alimentacao: 1, compra_loja: 1, compra_online: 1, moradia: 1, utilidades: 1, transporte: 1, saude: 1, assinatura: 1, pessoas: 1, doacao: 1, saque: 1, taxas: 1, renda: 1, internal: 1, outros: 1 });
+  P.megaOptions = () => Object.keys({ alimentacao: 1, compra_loja: 1, compra_online: 1, moradia: 1, utilidades: 1, transporte: 1, saude: 1, assinatura: 1, pessoas: 1, emprestimo: 1, doacao: 1, saque: 1, taxas: 1, renda: 1, internal: 1, outros: 1 });
   P.megaDatalist = (id) => h("datalist", { id }, P.megaOptions().map((m) => h("option", { value: m }, K.megaLabel(m))));
 
   P.bulkBar = (ctx, sel, done) => {
@@ -220,7 +220,7 @@
             ruleBox,
             h("label", null, "nota", inp("note", { tag: "textarea", rows: 2, placeholder: "opcional" })),
             h("div", { class: "o-actions" },
-              t.flow === "gasto" ? P.btn(K.S.loans.has(t.id) ? "não é mais a receber" : "marcar como empréstimo (a receber)", async () => { const was = K.S.loans.has(t.id); const r = await K.loanMark(t.id); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, was ? "desmarcado" : "marcado como a receber"); } }, "ghost", { disabled: K.S.lock }) : null,
+              t.flow === "gasto" || K.S.loans.has(t.id) ? P.btn(K.S.loans.has(t.id) ? "não é mais a receber" : "marcar como empréstimo (a receber)", async () => { const was = K.S.loans.has(t.id); const r = await K.loanMark(t.id); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, was ? "desmarcado" : "marcado como a receber"); } }, "ghost", { disabled: K.S.lock }) : null,
               P.btn("cancelar", close, "ghost"), save),
             P.lockNote())));
     };
@@ -531,19 +531,21 @@
       wrap.textContent = "";
       const txs = K.TX.filter((t) => (!st.from || t.d >= st.from) && (!st.to || t.d <= st.to));
       const inc = {}, out = {}, sub = {};
-      let invT = 0, backT = 0;
+      let invT = 0, backT = 0, empT = 0;
       for (const t of txs) {
         if (t.flow === "renda") { const k = o.proposed ? (t.flowP === "voltou" ? "voltou" : t.flowP === "rendimento" ? "rendimento" : t.c || "outros") : t.c || "outros"; inc[k] = (inc[k] || 0) + t.a; }
         if (o.proposed && t.flowP === "salario_conta_sua") inc.salario = (inc.salario || 0) + t.a;
         if (t.flow === "gasto") { const v = K.spendOf(t); const mg = t.m || "outros"; out[mg] = (out[mg] || 0) + v; const sk = mg + "|" + (t.c || "outros"); sub[sk] = (sub[sk] || 0) + v; }
         if (o.proposed && (t.flowP === "cripto" || t.flowP === "corretora" || t.flowP === "conta_sua_saida")) invT -= t.a;
         if (o.proposed && t.flowP === "conta_sua_entrada") inc.conta_sua = (inc.conta_sua || 0) + t.a;
+        if (o.proposed && t.flowP === "emprestou") empT -= t.a;
+        if (o.proposed && t.flowP === "devolveram") inc.devolveram = (inc.devolveram || 0) + t.a;
       }
       for (const k in out) if (out[k] <= 0) delete out[k];
       const totalIn = Object.values(inc).reduce((a, b) => a + b, 0);
-      const totalOut = Object.values(out).reduce((a, b) => a + b, 0) + invT;
+      const totalOut = Object.values(out).reduce((a, b) => a + b, 0) + invT + empT;
       const net = totalIn - totalOut;
-      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "conta_sua" ? "veio de outra conta sua" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
+      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "devolveram" ? "te devolveram (empréstimo)" : k === "conta_sua" ? "veio de outra conta sua" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
       if (net < 0) left.push({ id: "deficit", label: "tirou do saldo", v: -net, kind: "def" });
       let right = Object.entries(out).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "exp:" + k, mega: k, label: K.megaLabel(k), v, kind: K.DARK.includes(k) ? "dark" : "exp" }));
       const thr = 0.012 * Math.max(1, totalIn);
@@ -554,6 +556,7 @@
         if (smallR.length > 1) { right = right.filter((n) => !smallR.includes(n)); right.push({ id: "exp:_small", label: "outros " + smallR.length + " grupos", v: smallR.reduce((s, n) => s + n.v, 0), kind: "exp", small: true }); }
       }
       if (invT > 0) right.unshift({ id: "inv", label: "investido / outras contas suas", v: invT, kind: "inv" });
+      if (empT > 0) right.unshift({ id: "emp", label: "emprestou", v: empT, kind: "inv" });
       if (net > 0) right.push({ id: "sav", label: "sobrou", v: net, kind: "sav" });
       const leaves = [];
       for (const r of right) if (r.mega && st.open.has(r.mega)) for (const [sk, v] of Object.entries(sub).filter(([sk]) => sk.startsWith(r.mega + "|")).sort((a, b) => b[1] - a[1])) leaves.push({ id: "sub:" + sk, parent: r.id, mega: r.mega, cat: sk.split("|")[1], label: K.catLabel(r.mega, sk.split("|")[1]), v, kind: "sub" });
@@ -642,7 +645,7 @@
         h("span", { class: "o-dim o-small o-fnote" }, F.preset === "custom" ? "" : K.presetRange(F.preset, K.S.month).label + (K.latestDate() ? " · último dado: " + K.dLabel(K.latestDate()) : ""))),
       o.noSearch ? null : h("div", { class: "o-fgroup grow" }, q),
       chips([["conta", "conta corrente"], ["cartao", "cartão"]], "acc", "conta"),
-      o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "foi pra outra conta sua"], ["conta_sua_entrada", "veio de outra conta sua"], ["voltou", "voltou"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
+      o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "foi pra outra conta sua"], ["conta_sua_entrada", "veio de outra conta sua"], ["voltou", "voltou"], ["emprestou", "emprestou"], ["devolveram", "te devolveram"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
       o.megas === false ? null : h("div", { class: "o-fgroup" }, h("span", { class: "o-flabel" }, "grupo"), h("select", { "aria-label": "grupo", on: { change: (e) => { F.megas = e.target.value ? [e.target.value] : []; onChange(); } } }, h("option", { value: "" }, "todos"), [...new Set(K.TX.map((t) => t.m))].sort().map((m) => h("option", { value: m, selected: (F.megas || [])[0] === m }, K.megaLabel(m))))),
       h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.internal, on: { change: (e) => { F.internal = e.target.checked; onChange(); } } }), " mostrar internos"),
       h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.sweep, on: { change: (e) => { F.sweep = e.target.checked; onChange(); } } }), " mostrar vai-e-vem do CDB"),
