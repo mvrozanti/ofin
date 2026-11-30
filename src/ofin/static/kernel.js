@@ -139,6 +139,19 @@
       t.dark = t.flowSpend && (K.DARK.includes(t.m) || !t.m);
       t.flowP = flowProposed(t);
     }
+    markOwnSalary();
+  }
+
+  function markOwnSalary() {
+    const salMonths = new Set(K.TX.filter((t) => t.flowP === "salario" && t.a > 0).map((t) => t.d.slice(0, 7)));
+    for (const t of K.TX) {
+      if (t.flowP !== "conta_sua_entrada" || t.src === "manual") continue;
+      const m = t.d.slice(0, 7);
+      if (salMonths.has(m)) continue;
+      const day = +t.d.slice(8), last = +K.monthEnd(m).slice(8);
+      const payday = Math.abs(day - 15) <= 2 || day >= last - 3;
+      if (payday && t.a >= 1000 && t.a <= 7000) t.flowP = "salario_conta_sua";
+    }
   }
 
   function flowOf(t) {
@@ -177,7 +190,8 @@
     salario: { label: "salário", sign: 1, group: "entrou" },
     renda_outra: { label: "outras entradas", sign: 1, group: "entrou" },
     rendimento: { label: "rendimento do CDB", sign: 1, group: "entrou" },
-    conta_sua_entrada: { label: "veio de conta sua", sign: 1, group: "ambíguo", q: "salário pela outra conta, ou resgate de BTG/Binance? o extrato não diz" },
+    salario_conta_sua: { label: "salário pela outra conta (provável)", sign: 1, group: "entrou", q: "PIX seu perto do dia 15 ou do fim do mês, entre R$ 1k e R$ 7k, num mês sem salário por TED" },
+    conta_sua_entrada: { label: "resgate de conta sua", sign: 1, group: "voltou", q: "dinheiro seu voltando de outra conta (BTG, Binance…); fora do padrão de salário" },
     voltou: { label: "voltou de cripto/corretora", sign: 1, group: "voltou" },
     estorno: { label: "estornos", sign: 1, group: "entrou" },
     gasto: { label: "gastos", sign: -1, group: "saiu" },
@@ -270,11 +284,13 @@
       row("Σ resgates automáticos (CDB)", s.sweep_credit_total, sc, "");
       if (s.opening_balance != null && s.closing_balance != null) row("saldo inicial + movimento = saldo final", s.closing_balance, +s.opening_balance + rc - rd, "a cadeia de saldo do mês");
     } else {
-      let dom = 0, intl = 0, pay = 0;
-      for (const t of txs) { if (t.k === "payment") pay += t.a; else if (t.intl) intl += t.a; else dom += t.a; }
+      let dom = 0, intl = 0, pay = 0, iofLines = 0;
+      for (const t of txs) { if (t.k === "payment") pay += t.a; else if (t.k === "iof") iofLines += t.a; else if (t.intl) intl += t.a; else dom += t.a; }
       const iof = +(s.iof_repasse || 0);
-      row("Σ lançamentos nacionais", s.domestic_subtotal, dom, "compras em reais, como o ofin soma hoje (inclui a linha de IOF)");
-      row("Σ lançamentos internacionais", s.international_subtotal, intl, "compras em dólar convertidas");
+      row("Σ lançamentos nacionais", s.domestic_subtotal, dom, "compras em reais");
+      const intlCred = +(s.international_credits || 0);
+      row("Σ lançamentos internacionais", s.international_subtotal == null ? null : +s.international_subtotal - intlCred, intl, "compras em dólar convertidas, sem o IOF" + (intlCred ? "; o subtotal impresso não inclui " + K.money(intlCred) + " de créditos internacionais" : ""));
+      if (iof || iofLines) row("IOF lançado = IOF do resumo", iof, iofLines, "o 'repasse de IOF' vira uma linha de gasto na data do fechamento");
       row("Σ pagamentos", s.payment_amount, pay, "o que você pagou da fatura anterior");
       if (s.current_charges != null) row("nacional + internacional + IOF = lançamentos atuais", s.current_charges, dom + intl + iof, "o total que o banco imprime");
     }
@@ -305,9 +321,9 @@
       if (t.at === "BANK" && fp && K.FLOWS[fp]) a.bankFlows[fp] = (a.bankFlows[fp] || 0) + t.a;
     }
     a.net = a.inc - a.spend;
-    a.rate = a.inc > 0 ? Math.max(-1, Math.min(1, a.net / a.inc)) : null;
-    const f = a.flows;
-    a.entrouP = (f.salario || 0) + (f.renda_outra || 0) + (f.estorno || 0);
+    const f = a.flows, bf = a.bankFlows;
+    a.salaryOwn = f.salario_conta_sua || 0;
+    a.entrouP = (f.salario || 0) + a.salaryOwn + (f.renda_outra || 0) + (f.estorno || 0);
     a.rendP = f.rendimento || 0;
     a.ambIn = f.conta_sua_entrada || 0;
     a.voltou = f.voltou || 0;
@@ -315,9 +331,17 @@
     a.cripto = -(f.cripto || 0);
     a.corretora = -(f.corretora || 0);
     a.contaSuaSaida = -(f.conta_sua_saida || 0);
-    a.faturaPaga = -(f.fatura_paga || 0);
-    a.sobrouP = a.entrouP + a.rendP - a.spend;
-    a.aporteLiq = a.investido - a.voltou;
+    a.faturaPaga = -(bf.fatura_paga || 0);
+    a.gastoConta = -(bf.gasto || 0);
+    a.gastou = a.gastoConta + a.faturaPaga;
+    a.investLiq = a.investido - a.voltou - a.ambIn;
+    a.outrosInt = bf.interno || 0;
+    a.guardou = a.entrouP + a.rendP - a.gastou;
+    a.saldoVar = a.guardou - a.investLiq + a.outrosInt;
+    a.sobrouP = a.guardou;
+    a.aporteLiq = a.investLiq;
+    a.noIncome = a.entrouP + a.rendP < 1000;
+    a.rate = a.noIncome ? null : Math.max(-1, Math.min(1, a.guardou / (a.entrouP + a.rendP)));
     return a;
   });
 
@@ -354,7 +378,8 @@
       { k: "salario", label: "salário", v: f.salario || 0 },
       { k: "renda_outra", label: "outras entradas", v: (f.renda_outra || 0) + (f.estorno || 0) },
       { k: "rendimento", label: "rendimento do CDB", v: f.rendimento || 0 },
-      { k: "conta_sua_entrada", label: "veio de conta sua", v: f.conta_sua_entrada || 0, q: true },
+      { k: "salario_conta_sua", label: "salário pela outra conta", v: f.salario_conta_sua || 0, q: true },
+      { k: "conta_sua_entrada", label: "resgate de conta sua", v: f.conta_sua_entrada || 0, q: true },
       { k: "voltou", label: "voltou de cripto/corretora", v: f.voltou || 0 },
       { k: "gasto", label: "gastos na conta", v: -bankGasto },
       { k: "fatura_paga", label: "fatura do cartão paga", v: f.fatura_paga || 0 },
@@ -417,10 +442,12 @@
 
   K.rangeAgg = (from, to) => {
     const ms = K.months().filter((m) => (!from || K.monthEnd(m) >= from) && (!to || m + "-01" <= to));
-    const t = { inc: 0, spend: 0, net: 0, dark: 0, darkN: 0, investido: 0, voltou: 0, entrouP: 0, rendP: 0, ambIn: 0, sobrouP: 0, card: 0, months: ms, incomplete: [] };
+    const keys = ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card", "gastou", "guardou", "investLiq", "saldoVar", "faturaPaga", "gastoConta", "salaryOwn", "outrosInt"];
+    const t = { months: ms, incomplete: [] };
+    for (const k of keys) t[k] = 0;
     for (const m of ms) {
       const a = K.agg(m);
-      for (const k of ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card"]) t[k] += a[k];
+      for (const k of keys) t[k] += a[k];
       const c = K.monthCov(m); if (c && !c.complete) t.incomplete.push(c);
     }
     t.rate = t.inc > 0 ? t.net / t.inc : null;
@@ -432,10 +459,12 @@
     const a = K.agg(m);
     const issues = [];
     if (!c) issues.push({ sev: "err", k: "sem_extrato", t: "sem extrato deste mês" });
-    else if (!c.complete) issues.push({ sev: c.card === "sem" ? "err" : "warn", k: "cobertura", t: K.covReason(c) });
-    if (a.salary === 0 && a.ambIn > 1000) issues.push({ sev: "warn", k: "renda_escondida", t: "nenhum salário reconhecido, mas " + K.moneyK(a.ambIn) + " veio de conta sua" });
+    else if (c.miss.some((x) => x.k === "extrato")) issues.push({ sev: "err", k: "cobertura", t: "falta o extrato deste mês: os totais vão mudar" });
+    else if (!c.complete) issues.push({ sev: "info", k: "cobertura", t: "os totais estão fechados (vêm do extrato); só as categorias do cartão estão incompletas: " + K.covReason(c) });
+    if (a.salaryOwn > 0) issues.push({ sev: "info", k: "salario_provavel", t: K.moneyK(a.salaryOwn) + " de PIX seus contados como salário pela outra conta (provável)" });
+    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou nesta conta (" + K.moneyK(a.entrouP + a.rendP) + "): a renda do mês caiu em outro banco, então 'guardou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram de conta sua" : "") });
     if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: a.darkN + " gasto(s) sem destino somando " + K.moneyK(a.dark) });
-    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra cripto/corretora/conta sua (hoje invisível)" });
+    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra investir (cripto, corretora ou conta sua)" });
     const wf = K.waterfall(m);
     if (wf.residual !== null && Math.abs(wf.residual) >= 0.01) issues.push({ sev: "err", k: "nao_bate", t: "o saldo não fecha: sobra " + K.money(wf.residual) + " sem explicação" });
     const ex = K.coverage().ex.get(m);
@@ -537,7 +566,7 @@
   K.events = () => memo("events", () => {
     const ev = [];
     for (const t of K.TX) {
-      if (t.flowP === "salario" && t.a > 1000) ev.push({ d: t.d, k: "salario", v: t.a, t });
+      if ((t.flowP === "salario" || t.flowP === "salario_conta_sua") && t.a > 1000) ev.push({ d: t.d, k: "salario", v: t.a, t });
       else if (t.m === "moradia" && t.c === "aluguel") ev.push({ d: t.d, k: "aluguel", v: t.a, t });
       else if ((t.flowP === "cripto" || t.flowP === "corretora" || t.flowP === "conta_sua_saida") && t.a < -300) ev.push({ d: t.d, k: "investido", v: t.a, t });
       else if (t.flowP === "voltou" && t.a > 300) ev.push({ d: t.d, k: "voltou", v: t.a, t });
@@ -548,7 +577,8 @@
 
   K.findings = () => memo("findings", () => {
     const ms = K.months();
-    const zeroInc = ms.filter((m) => { const a = K.agg(m); return a.salary === 0 && a.ambIn > 1000; });
+    const zeroInc = ms.filter((m) => { const a = K.agg(m); return a.entrouP === 0 && a.ambIn > 1000; });
+    const ownSalary = K.TX.filter((t) => t.flowP === "salario_conta_sua");
     const cov = K.coverage();
     const noCard = cov.months.filter((c) => c.card === "sem").length;
     const bigInv = ms.map((m) => ({ m, v: K.agg(m).investido })).sort((a, b) => b.v - a.v)[0];
@@ -558,7 +588,7 @@
     const selfIn = {};
     for (const t of K.TX) if (t.flowP === "conta_sua_entrada") { const k = K.norm(t.ds).replace(/-?\d{2}\/\d{2}$/, "").trim(); selfIn[k] = (selfIn[k] || 0) + 1; }
     const selfPattern = Object.entries(selfIn).sort((a, b) => b[1] - a[1]).map(([k]) => k)[0] || null;
-    return { zeroInc, noCard, bigInv, recBad, bal, last, selfPattern };
+    return { zeroInc, noCard, bigInv, recBad, bal, last, selfPattern, ownSalary };
   });
 
   K.load = () => {

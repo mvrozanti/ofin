@@ -27,7 +27,8 @@
 
   function inbox(ctx, st, m) {
     const out = [];
-    const add = (o) => { if (!st.done.has(o.id)) out.push(o); };
+    const seen = new Set();
+    const add = (o) => { if (!st.done.has(o.id) && !seen.has(o.id)) { seen.add(o.id); out.push(o); } };
     for (const p of K.pending().filter((p) => !p.later)) add({ id: "pend:" + p.label, w: 9e6, sev: "warn", t: "baixar: " + p.label, b: p.why + " · " + p.where, acts: [["como baixar", (el) => P.popover(ctx, el, P.pendingBox(ctx, {})), "ghost", true]] });
     const months = m ? [m] : K.months().slice(-3);
     for (const mm of months) {
@@ -39,8 +40,8 @@
       const docBad = K.docStatus().filter((x) => !x.r.ok && ((x.d.y + "-" + String(x.d.mo).padStart(2, "0")) === mm || (x.d.t === "fatura" && (x.d.y + "-" + String(x.d.mo).padStart(2, "0")) === K.nextM(mm))));
       for (const x of docBad) add({ id: "rec:" + x.d.i, w: 5e6, sev: "warn", t: (x.d.t === "extrato" ? "o extrato de " + K.mLabel(mm) : "a fatura que fechou em " + K.dLabel(x.d.s.posting_date)) + " não confere", b: x.r.bad.map((r) => r.label + ": dif. " + K.money(r.diff)).join(" · "), acts: [["conferir", () => ctx.openDoc(x.d.i), "", true]] });
     }
-    const fd = K.findings(), zi = fd.zeroInc;
-    if (zi.length && fd.selfPattern && (!m || zi.includes(m))) add({ id: "zeroinc", w: 7e6, sev: "warn", t: zi.length + " meses sem salário reconhecido (" + K.mLabel(zi[0]) + " → " + K.mLabel(zi[zi.length - 1]) + ")", b: "o dinheiro entrou como 'veio de conta sua'. Se era salário pela outra conta, uma regra conserta todos.", acts: [["é salário: criar regra “" + fd.selfPattern + "”", async () => { const r = await K.categorize([], { mode: "rule", pattern_type: "contains", pattern: fd.selfPattern, account_type: "BANK", sign: "credit", mega: "renda", category: "salario", priority: 11 }); r.ok ? P.toast(ctx, "regra #" + r.id + ": " + r.changed + " lançamentos viraram salário") : P.toast(ctx, r.why, "err"); return r.ok; }, ""], ["é resgate", null, "ghost"]] });
+    const fd = K.findings(), own = fd.ownSalary.filter((t) => !m || t.d.startsWith(m));
+    if (own.length) add({ id: "ownsal:" + (m || "*") + ":" + own.length, w: 7e6, sev: "info", t: own.length + " PIX seus contados como salário pela outra conta" + (m ? " em " + K.mLabel(m) : " (" + K.mLabel(own[0].d.slice(0, 7)) + " → " + K.mLabel(own[own.length - 1].d.slice(0, 7)) + ")"), b: "chegam perto do dia 15 e do fim do mês, entre R$ 1k e R$ 7k, em meses sem salário por TED. Somam " + K.moneyK(own.reduce((s, t) => s + t.a, 0)) + ". Confirme pra fixar, ou diga que não é salário.", acts: [["confirmar como salário", async () => { const r = await K.categorize(own.map((t) => t.id), { mode: "once", mega: "renda", category: "salario" }); r.ok ? P.toast(ctx, own.length + " confirmados como salário") : P.toast(ctx, r.why, "err"); return r.ok; }, ""], ["não são salário", async () => { const r = await K.categorize(own.map((t) => t.id), { mode: "once", mega: "internal", category: "transferencia_propria", is_internal: true }); r.ok ? P.toast(ctx, "voltam a contar como resgate") : P.toast(ctx, r.why, "err"); return r.ok; }, "ghost"]] });
     if (!m) {
       const rs = K.ruleStats();
       for (const d of rs.dups) add({ id: "dup:" + d.join(","), w: 1e5, sev: "info", t: "regras duplicadas: " + d.map((x) => "#" + x).join(" e "), b: "mesmo texto, mesma conta, mesmo sentido.", acts: [["apagar #" + d[d.length - 1], async () => { const r = await K.ruleOp("delete", d[d.length - 1]); r.ok ? P.toast(ctx, "apagada") : P.toast(ctx, r.why, "err"); return r.ok; }, ""]] });
@@ -64,7 +65,7 @@
 
   function paychecks(ctx, m) {
     const pl = K.S.plan;
-    const pays = K.txOfMonth(m).filter((t) => (t.flowP === "salario" || t.flowP === "conta_sua_entrada") && t.a > 1000);
+    const pays = K.txOfMonth(m).filter((t) => (t.flowP === "salario" || t.flowP === "salario_conta_sua") && t.a > 1000);
     if (!pays.length) return h("p", { class: "o-small o-dim" }, "nenhum pagamento acima de R$ 1.000 reconhecido neste mês.");
     return h("div", { class: "s-pays" }, pays.map((t) => {
       const end = new Date(Date.parse(t.d) + 5 * 864e5).toISOString().slice(0, 10);
@@ -73,7 +74,7 @@
       const gasto = w.filter((x) => x.flow === "gasto").reduce((s, x) => s + K.spendOf(x), 0);
       const goal = (pl.cdb + pl.btc) / 2;
       return h("button", { type: "button", class: "s-pay", on: { click: () => ctx.openTx(t.id) } },
-        h("span", { class: "o-num" }, "dia " + t.d.slice(8) + " ", h("b", { class: "pos" }, K.moneyK(t.a)), t.flowP === "conta_sua_entrada" ? " ?" : ""),
+        h("span", { class: "o-num" }, "dia " + t.d.slice(8) + " ", h("b", { class: "pos" }, K.moneyK(t.a)), t.flowP === "salario_conta_sua" ? " ?" : ""),
         h("span", { class: "d4-split" }, h("i", { class: "inv", style: { flex: Math.max(0.01, inv) } }), h("i", { class: "out", style: { flex: Math.max(0.01, gasto) } }), h("i", { class: "rest", style: { flex: Math.max(0.01, t.a - inv - gasto) } })),
         h("span", { class: "o-small" }, "5 dias depois: ", h("b", { class: "acc" }, K.moneyK(inv) + " investido"), " · " + K.moneyK(gasto) + " gasto " + (inv >= goal * 0.9 ? "✓" : "· meta " + K.moneyK(goal))));
     }));
@@ -83,8 +84,8 @@
     const a = K.agg(m), last24 = K.months().filter((x) => x <= m).slice(-24);
     const special = [
       { l: "sem destino", v: a.dark, ser: last24.map((x) => K.agg(x).dark), tone: "warn", n: a.darkN, act: () => ctx.showTx(Object.assign(range(m), { dark: true })) },
-      { l: "investido", v: a.investido, ser: last24.map((x) => K.agg(x).investido), tone: "acc", act: () => ctx.showTx(Object.assign(range(m), { flows: ["cripto", "corretora", "conta_sua_saida"], internal: true })) },
-      { l: "voltou", v: a.voltou, ser: last24.map((x) => K.agg(x).voltou), tone: "pos", act: () => ctx.showTx({ preset: "tudo", flows: ["voltou"], internal: true }) },
+      { l: "enviado pra investir", v: a.investido, ser: last24.map((x) => K.agg(x).investido), tone: "acc", act: () => ctx.showTx(Object.assign(range(m), { flows: ["cripto", "corretora", "conta_sua_saida"], internal: true })) },
+      { l: "voltou / resgatou", v: a.voltou + a.ambIn, ser: last24.map((x) => K.agg(x).voltou + K.agg(x).ambIn), tone: "pos", act: () => ctx.showTx({ preset: "tudo", flows: ["voltou", "conta_sua_entrada"], internal: true }) },
     ];
     const megas = Object.keys(K.agg("*").byMega).filter((x) => !K.DARK.includes(x)).sort((x, y) => (a.byMega[y] || 0) - (a.byMega[x] || 0));
     return h("div", { class: "d9-wall" },
@@ -125,9 +126,9 @@
     return h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense d5-pivot" },
       h("thead", null, h("tr", null, h("th", null, "grupo"), ms.map((m) => { const c = K.monthCov(m); return h("th", { class: "o-r" + (c && !c.complete ? " o-hatch" : ""), title: c && !c.complete ? K.covReason(c) : "" }, K.mLabel(m).replace("/20", "/")); }), h("th", { class: "o-r" }, "total"))),
       h("tbody", null,
-        sumRow("entrou", (m) => K.agg(m).entrouP + K.agg(m).rendP, "pos"), sumRow("investido", (m) => K.agg(m).investido, "acc"),
+        sumRow("entrou", (m) => K.agg(m).entrouP + K.agg(m).rendP, "pos"), sumRow("investiu (líquido)", (m) => K.agg(m).investLiq, "acc"),
         rows.map((r) => h("tr", { class: K.DARK.includes(r) ? "d5-dark" : "" }, h("td", null, K.megaLabel(r)), ms.map((m) => { const v = K.agg(m).byMega[r] || 0; const on = st.cell && st.cell.m === m && st.cell.r === r; return h("td", { class: "o-r o-num d5-c" + (on ? " on" : ""), style: { "--a": (v / max).toFixed(3) }, tabindex: 0, on: { click: () => onCell(on ? null : { m, r }) } }, v ? K.moneyK(v).replace("R$ ", "") : ""); }), h("td", { class: "o-r o-num" }, K.moneyK(groups[r])))),
-        sumRow("gastou", (m) => K.agg(m).spend, "neg"), sumRow("sobrou", (m) => K.agg(m).sobrouP, ""))));
+        sumRow("compras por categoria", (m) => K.agg(m).spend, "neg"), sumRow("gastou (conta + fatura paga)", (m) => K.agg(m).gastou, "neg"), sumRow("guardou", (m) => K.agg(m).guardou, ""))));
   }
 
   function makeAsk(ctx) {
@@ -206,22 +207,24 @@
         sheet.append(
           h("section", { class: "s-strip" }, P.balanceLine(ctx, { from: K.months().slice(-24)[0] + "-01", floor: K.S.plan.floor, w: 1000, h: 110, events: K.events().filter((e) => e.k === "investido" || e.k === "voltou" || e.k === "salario"), onEvent: (e) => ctx.goMonth(e.d.slice(0, 7)), onPick: (mm) => K.months().includes(mm) && ctx.goMonth(mm) }), h("div", { class: "o-small o-dim" }, "saldo Itaú dia a dia, 24 meses" + (K.S.plan.floor ? " · tracejado: piso de " + K.moneyK(K.S.plan.floor) : "") + " · pontos: salário, envios e voltas · clique pra ir ao mês")),
           h("div", { class: "d2-sheethead" }, h("div", null, h("div", { class: "o-eyebrow" }, "folha do mês"), h("h1", { class: "o-h1" }, K.mLong(m))), h("div", { class: "o-row" }, closed ? P.chip(K.S.caveat.has(m) ? "fechado com ressalva" : "fechado", "ok") : c && c.complete ? P.chip("pronto pra fechar", "ok") : P.chip("aberto", "warn"), P.confChip(m, ctx))),
-          (() => { const inv = a.investido - a.voltou, fica = F.inc - a.spend - inv; const txt = (F.sob >= 0 ? "guardou " + K.moneyK(F.sob) + (F.inc > 0 ? " (" + K.pct(F.sob / F.inc) + " do que entrou)" : "") : "gastou " + K.moneyK(-F.sob) + " a mais do que entrou") + (F.avg != null ? (F.sob >= F.avg ? ", acima" : ", abaixo") + " da média de 12 meses (" + K.moneyK(F.avg) + ")" : "") + ": " + (inv > 0 ? K.moneyK(inv) + " foram investidos e " : "") + K.moneyK(fica) + (fica >= 0 ? " ficaram na conta." : " saíram do saldo."); return h("p", { class: "d2-verdict " + (F.good ? "good" : "bad") }, txt, F.warn ? h("span", { class: "d2-warn" }, " Ainda vai mudar: " + F.warn + ".") : null); })(),
+          (() => { const inv = a.investLiq, sv = a.saldoVar; const txt = (a.noIncome ? "quase nada entrou nesta conta (a renda caiu em outro banco); gastou " + K.moneyK(a.gastou) + " do saldo" : F.sob >= 0 ? "guardou " + K.moneyK(F.sob) + " (" + K.pct(F.sob / F.inc) + " do que entrou)" : "gastou " + K.moneyK(-F.sob) + " a mais do que entrou") + (F.avg != null && !a.noIncome ? (F.sob >= F.avg ? ", acima" : ", abaixo") + " da média de 12 meses (" + K.moneyK(F.avg) + ")" : "") + "; " + (inv > 0 ? "investiu " + K.moneyK(inv) : inv < 0 ? "resgatou " + K.moneyK(-inv) : "não investiu nada") + ", e o saldo da conta " + (sv >= 0 ? "subiu " : "caiu ") + K.moneyK(Math.abs(sv)) + "."; const noEx = c && c.miss.some((x) => x.k === "extrato"); return h("p", { class: "d2-verdict " + (F.good ? "good" : "bad") }, txt, noEx ? h("span", { class: "d2-warn" }, " O extrato deste mês ainda não chegou: estes números vão mudar.") : null); })(),
           h("div", { class: "s-eq" },
-            kpiF(ctx, "entrou", K.money(F.inc), "pos", d(F.inc, prev.entrouP + prev.rendP), "créditos da conta corrente, sem 'interno', sem o vai-e-vem do CDB e sem o que voltou de cripto. Inclui rendimento do CDB (" + K.money(a.rendP) + ").", Object.assign({}, r0, { flows: ["salario", "renda_outra", "rendimento"] })),
+            kpiF(ctx, "entrou", K.money(F.inc), "pos", a.salaryOwn ? "inclui " + K.moneyK(a.salaryOwn) + " de salário pela outra conta" : d(F.inc, prev.entrouP + prev.rendP), "salário, outras entradas e rendimento do CDB que caíram na conta. Não conta o vai-e-vem automático do CDB nem dinheiro voltando de cripto, corretora ou conta sua (isso abate de 'investiu')." + (a.salaryOwn ? " PIX seus perto do dia 15 ou do fim do mês, entre R$ 1k e R$ 7k, num mês sem salário por TED, contam como salário: " + K.money(a.salaryOwn) + "." : ""), Object.assign({}, r0, { flows: ["salario", "salario_conta_sua", "renda_outra", "rendimento"], internal: true })),
             h("span", { class: "d3-op" }, "="),
-            kpiF(ctx, "gastou", K.money(a.spend), "neg", d(a.spend, prev.spend, true), "débitos da conta (sem interno e sem CDB) + lançamentos do cartão nas faturas que fecham em " + K.mLabel(m) + " e " + K.mLabel(K.nextM(m)) + " (estornos abatem).", Object.assign({}, r0, { flows: ["gasto"] })),
+            kpiF(ctx, "gastou", K.money(a.gastou), "neg", "conta " + K.moneyK(a.gastoConta) + " + fatura paga " + K.moneyK(a.faturaPaga), "o que saiu da conta pra gastar: débitos da conta (sem interno e sem CDB) + a fatura do cartão paga neste mês (" + K.money(a.faturaPaga) + "). As compras feitas no cartão neste mês (" + K.money(a.card) + " até agora) entram quando a fatura delas for paga; o detalhe por categoria fica em 'categorias'.", Object.assign({}, r0, { flows: ["gasto", "fatura_paga"], internal: true, acc: ["conta"] })),
             h("span", { class: "d3-op" }, "+"),
-            kpiF(ctx, "investiu", K.money(a.investido - a.voltou), "acc", a.voltou ? "enviou " + K.moneyK(a.investido) + " · voltou " + K.moneyK(a.voltou) : "nada voltou", "débitos 'internos' pra cripto (latam, aibr, gowd, pagali, bifinity), corretora (TED, fundo) e conta sua, menos o que voltou.", Object.assign({}, r0, { flows: ["cripto", "corretora", "conta_sua_saida", "voltou"], internal: true })),
+            kpiF(ctx, "investiu", K.money(a.investLiq), "acc", a.voltou + a.ambIn ? "enviou " + K.moneyK(a.investido) + " · voltou " + K.moneyK(a.voltou + a.ambIn) : "nada voltou", "o que saiu pra cripto (latam, aibr, gowd, pagali, bifinity), corretora (TED, fundo) e contas suas, menos o que voltou de lá.", Object.assign({}, r0, { flows: ["cripto", "corretora", "conta_sua_saida", "voltou", "conta_sua_entrada"], internal: true })),
             h("span", { class: "d3-op" }, "+"),
-            kpiF(ctx, "ficou na conta", K.money(F.inc - a.spend - (a.investido - a.voltou)), F.inc - a.spend - (a.investido - a.voltou) >= 0 ? "pos" : "neg", "guardou (entrou − gastou): " + K.moneyK(F.sob), "entrou − gastou − investiu (líquido). 'Guardou' é entrou − gastou = " + K.money(F.sob) + ": o investido conta como guardado.", null)),
-          a.ambIn > 0 ? h("div", { class: "o-alert warn" }, K.money(a.ambIn) + " vieram de conta sua e não estão em 'entrou'. ", h("b", null, "salário pela outra conta ou resgate?"), " ", P.btn("é salário", async () => { const r = await K.categorize(K.txOfMonth(m).filter((t) => t.flowP === "conta_sua_entrada").map((t) => t.id), { mode: "once", mega: "renda", category: "salario" }); r.ok ? P.toast(ctx, "marcado como salário") : P.toast(ctx, r.why, "err"); }, "sm", { disabled: K.S.lock }), " ", P.btn("é resgate", () => P.toast(ctx, "fica como 'veio de conta sua'"), "ghost sm")) : null,
+            (() => { const b = K.balance(m); const ok = b && b.open != null ? Math.abs(b.close - b.open - a.saldoVar) < 0.01 : null; return kpiF(ctx, "saldo da conta", K.money(a.saldoVar, { sign: true }), a.saldoVar >= 0 ? "pos" : "neg", b ? K.moneyK(b.open) + " → " + K.moneyK(b.close) + (ok ? " ✓ bate com o extrato" : ok === false ? " ✗ não bate" : "") : "sem extrato", "entrou − gastou − investiu" + (Math.abs(a.outrosInt) >= 0.01 ? " + outros internos (" + K.money(a.outrosInt) + ")" : "") + " = variação do saldo da conta Itaú (conta + CDB automático). Confere com o saldo inicial e final que o extrato imprime.", null); })()),
+          a.ambIn > 0 ? h("div", { class: "o-alert warn" }, K.money(a.ambIn) + " voltaram de conta sua e estão abatendo de 'investiu'. ", h("b", null, "era resgate ou salário?"), " ", P.btn("é salário", async () => { const r = await K.categorize(K.txOfMonth(m).filter((t) => t.flowP === "conta_sua_entrada").map((t) => t.id), { mode: "once", mega: "renda", category: "salario" }); r.ok ? P.toast(ctx, "marcado como salário") : P.toast(ctx, r.why, "err"); }, "sm", { disabled: K.S.lock }), " ", P.btn("é resgate", () => P.toast(ctx, "fica como resgate"), "ghost sm")) : null,
+          a.salaryOwn > 0 ? h("div", { class: "o-alert" }, "contei " + K.money(a.salaryOwn) + " de PIX seus como salário pela outra conta (dia 15/fim do mês, sem TED de salário). ", P.btn("não é salário", async () => { const r = await K.categorize(K.txOfMonth(m).filter((t) => t.flowP === "salario_conta_sua").map((t) => t.id), { mode: "once", mega: "internal", category: "transferencia_propria", is_internal: true }); r.ok ? P.toast(ctx, "volta a contar como resgate") : P.toast(ctx, r.why, "err"); }, "ghost sm", { disabled: K.S.lock })) : null,
           att.length ? h("section", { class: "s-att" }, h("div", { class: "o-row" }, h("h3", { class: "o-h3" }, "pede sua atenção"), h("span", { class: "grow" }), att.length > 3 ? P.btn("ver as " + att.length, () => { st.tab = "caixa"; render(); }, "ghost sm") : null), inboxList(ctx, st, att, render, 3)) : null,
           h("div", { class: "d2-grid" },
-            h("section", { class: "o-panel" }, h("h3", { class: "o-h3" }, "pra onde foi o dinheiro da conta"), P.waterfall(ctx, m, { onStep: (k) => ctx.showTx(Object.assign({}, r0, { flows: [k], internal: true, acc: ["conta"] })) }), h("div", { class: "o-dim o-small" }, "cartão no mês: " + K.money(a.card) + " · fatura paga na conta: " + K.money(a.faturaPaga))),
+            h("section", { class: "o-panel" }, h("h3", { class: "o-h3" }, "pra onde foi o dinheiro da conta"), P.waterfall(ctx, m, { onStep: (k) => ctx.showTx(Object.assign({}, r0, { flows: [k], internal: true, acc: ["conta"] })) }), h("div", { class: "o-dim o-small" }, "fatura paga na conta: " + K.money(a.faturaPaga) + " · compras no cartão com data deste mês: " + K.money(a.card))),
             h("section", { class: "o-panel" }, h("div", { class: "o-row" }, h("h3", { class: "o-h3" }, "o plano"), h("span", { class: "grow" }), P.btn(st.editPlan ? "pronto" : "editar metas", () => { st.editPlan = !st.editPlan; render(); }, "ghost sm")), st.editPlan ? P.planSettings(ctx) : null, P.planBox(ctx, m), h("h4", null, "os pagamentos"), paychecks(ctx, m))),
           h("section", { class: "o-panel d2-close" }, h("h3", { class: "o-h3" }, "fechar " + K.mLabel(m)), checklist(m)),
           tabs([["cat", "categorias"], ["lanc", "lançamentos do mês", K.txOfMonth(m).length], ["dias", "dias"], ["docs", "documentos do mês"]], st.sub, (k) => { st.sub = k; st.env = null; render(); }),
+          st.sub === "cat" && c && c.card !== "ok" ? h("div", { class: "o-small o-dim" }, "categorias pela data da compra; " + K.covReason(c) + ".") : null,
           st.sub === "cat" ? (st.env ? envDetail(ctx, st, st.env, m, () => { st.env = null; render(); }) : envelopes(ctx, m, (mg) => { st.env = mg; render(); })) :
             st.sub === "lanc" ? P.txTable(ctx, K.filter(K.txOfMonth(m), { internal: true }), { state: st.mtx || (st.mtx = { page: 0, sel: new Set(), sort: "valor", dir: "desc" }), select: true, pageSize: 30, showCount: true }) :
               st.sub === "dias" ? h("div", { class: "o-two" }, P.heatmap(ctx, m, { day: st.day, onDay: (dd) => { st.day = dd; render(); } }), st.day ? h("div", null, h("h4", null, K.dLabel(st.day)), P.txTable(ctx, K.TX.filter((t) => t.d === st.day && !t.sw), { pageSize: 20, noSrc: true, empty: "nada neste dia" })) : h("p", { class: "o-dim o-small" }, "clique num dia")) :
@@ -244,7 +247,7 @@
         const page = h("div", { class: "o-page" });
         main.append(page);
         page.append(P.filterBar(ctx, st.F, () => { st.cell = null; st.tx.page = 0; st.cur = 0; render(); }, { id: "s-f", flows: true, compare: false }));
-        page.append(h("details", { class: "s-pivot", open: st.pivotOpen || null, on: { toggle: (e) => (st.pivotOpen = e.target.open) } }, h("summary", null, "pivô grupo × mês (clique numa célula pra filtrar)"), pivot(ctx, st, st.F.preset === "mes" ? K.presetRange("12m", K.S.month) : st.F, (cell) => { st.cell = cell; st.tx.page = 0; st.cur = 0; render(); })));
+        page.append(h("details", { class: "s-pivot", open: st.pivotOpen || null, on: { toggle: (e) => (st.pivotOpen = e.target.open) } }, h("summary", null, "pivô grupo × mês, compras pela data (clique numa célula pra filtrar)"), pivot(ctx, st, st.F.preset === "mes" ? K.presetRange("12m", K.S.month) : st.F, (cell) => { st.cell = cell; st.tx.page = 0; st.cur = 0; render(); })));
         const F2 = st.cell ? Object.assign({}, st.F, { from: st.cell.m + "-01", to: K.monthEnd(st.cell.m), megas: [st.cell.r] }) : st.F;
         const txs = K.sortTx(K.filter(K.TX, F2), st.tx.sort, st.tx.dir);
         st.txs = txs;
@@ -265,7 +268,7 @@
         const drawEq = () => {
           eq.textContent = "";
           const rg = K.rangeAgg(st.sk.from, st.sk.to);
-          eq.append(h("div", { class: "d3-t in" }, h("small", null, "entrou"), h("b", { class: "o-num" }, K.moneyK(rg.entrouP + rg.rendP))), h("span", { class: "d3-op" }, "="), h("div", { class: "d3-t out" }, h("small", null, "gastou"), h("b", { class: "o-num" }, K.moneyK(rg.spend))), h("span", { class: "d3-op" }, "+"), h("div", { class: "d3-t inv" }, h("small", null, "investiu (líquido)"), h("b", { class: "o-num" }, K.moneyK(rg.investido - rg.voltou))), h("span", { class: "d3-op" }, "+"), h("div", { class: "d3-t sav" }, h("small", null, "ficou na conta"), h("b", { class: "o-num" }, K.moneyK(rg.entrouP + rg.rendP - rg.spend - (rg.investido - rg.voltou)))), rg.ambIn ? h("span", { class: "d3-amb o-small" }, "e mais " + K.moneyK(rg.ambIn) + " vieram de conta sua (salário ou resgate?) · " + rg.incomplete.length + " de " + rg.months.length + " meses incompletos") : null);
+          eq.append(h("div", { class: "d3-t in" }, h("small", null, "entrou"), h("b", { class: "o-num" }, K.moneyK(rg.entrouP + rg.rendP))), h("span", { class: "d3-op" }, "="), h("div", { class: "d3-t out" }, h("small", null, "gastou (conta + fatura paga)"), h("b", { class: "o-num" }, K.moneyK(rg.gastou))), h("span", { class: "d3-op" }, "+"), h("div", { class: "d3-t inv" }, h("small", null, "investiu (líquido)"), h("b", { class: "o-num" }, K.moneyK(rg.investLiq))), h("span", { class: "d3-op" }, "+"), h("div", { class: "d3-t sav" }, h("small", null, "saldo da conta variou"), h("b", { class: "o-num" }, K.moneyK(rg.saldoVar, { sign: true }))), Math.abs(rg.outrosInt) >= 1 ? h("span", { class: "d3-amb o-small" }, "outros internos: " + K.moneyK(rg.outrosInt)) : null);
         };
         drawEq();
         player = P.rangePlayer(ctx, { state: st.pst || (st.pst = { lo: Math.max(0, K.months().length - 12), hi: K.months().length - 1, playing: false, speed: 800, mode: "window", loop: true }), onRange: (f, t) => { sk.setRange(f, t); drawEq(); } });

@@ -412,7 +412,7 @@
   P.bars = (ctx, months, o) => {
     o = o || {};
     const W = 640, H = o.h || 200, pad = { l: 44, r: 12, t: 12, b: 24 };
-    const data = months.map((m) => { const a = K.agg(m); return { m, inc: o.proposed ? a.entrouP + a.rendP : a.inc, out: a.spend, inv: a.investido, rate: a.rate, cov: K.monthCov(m) }; });
+    const data = months.map((m) => { const a = K.agg(m); return { m, inc: a.entrouP + a.rendP, out: a.gastou, inv: Math.max(0, a.investLiq), rate: a.rate, cov: K.monthCov(m) }; });
     const maxV = Math.max(1, ...data.map((d) => Math.max(d.inc, d.out + (o.stackInv ? d.inv : 0))));
     const bw = (W - pad.l - pad.r) / Math.max(1, data.length);
     const y = (v) => pad.t + (H - pad.t - pad.b) * (1 - v / maxV);
@@ -436,7 +436,7 @@
       pts.forEach((p) => { if (!p) { pen = false; return; } path += (pen ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); pen = true; });
       svg.append(S("path", { d: path, class: "o-rate" }));
     }
-    return h("div", { class: "o-chartwrap" }, svg, h("div", { class: "o-legend o-small" }, h("span", null, h("i", { class: "sw in" }), "entrou"), h("span", null, h("i", { class: "sw out" }), "saiu (gastos)"), o.stackInv ? h("span", null, h("i", { class: "sw inv" }), "investido") : null, h("span", null, h("i", { class: "sw inc" }), "mês incompleto"), o.rate ? h("span", null, h("i", { class: "sw rate" }), "taxa de poupança (−100% a +100%)") : null));
+    return h("div", { class: "o-chartwrap" }, svg, h("div", { class: "o-legend o-small" }, h("span", null, h("i", { class: "sw in" }), "entrou"), h("span", null, h("i", { class: "sw out" }), "gastou (conta + fatura paga)"), o.stackInv ? h("span", null, h("i", { class: "sw inv" }), "investido") : null, h("span", null, h("i", { class: "sw inc" }), "mês incompleto"), o.rate ? h("span", null, h("i", { class: "sw rate" }), "taxa de poupança (−100% a +100%)") : null));
   };
 
   P.spark = (vals, o) => {
@@ -534,6 +534,7 @@
       let invT = 0, backT = 0;
       for (const t of txs) {
         if (t.flow === "renda") { const k = o.proposed ? (t.flowP === "voltou" ? "voltou" : t.flowP === "rendimento" ? "rendimento" : t.c || "outros") : t.c || "outros"; inc[k] = (inc[k] || 0) + t.a; }
+        if (o.proposed && t.flowP === "salario_conta_sua") inc.salario = (inc.salario || 0) + t.a;
         if (t.flow === "gasto") { const v = K.spendOf(t); const mg = t.m || "outros"; out[mg] = (out[mg] || 0) + v; const sk = mg + "|" + (t.c || "outros"); sub[sk] = (sub[sk] || 0) + v; }
         if (o.proposed && (t.flowP === "cripto" || t.flowP === "corretora" || t.flowP === "conta_sua_saida")) invT -= t.a;
         if (o.proposed && t.flowP === "conta_sua_entrada") inc.conta_sua = (inc.conta_sua || 0) + t.a;
@@ -542,7 +543,7 @@
       const totalIn = Object.values(inc).reduce((a, b) => a + b, 0);
       const totalOut = Object.values(out).reduce((a, b) => a + b, 0) + invT;
       const net = totalIn - totalOut;
-      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "conta_sua" ? "veio de conta sua ?" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
+      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "conta_sua" ? "resgate de conta sua" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
       if (net < 0) left.push({ id: "deficit", label: "tirou do saldo", v: -net, kind: "def" });
       let right = Object.entries(out).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "exp:" + k, mega: k, label: K.megaLabel(k), v, kind: K.DARK.includes(k) ? "dark" : "exp" }));
       const thr = 0.012 * Math.max(1, totalIn);
@@ -588,7 +589,7 @@
       right.forEach((n) => node(n, leaves.length ? "end" : "start", leaves.length ? n.x - 6 : n.x + colW + 6));
       leaves.forEach((n) => node(n, "start", n.x + colW + 6));
       wrap.append(h("div", { class: "o-scrollx" }, svg));
-      wrap.append(h("div", { class: "o-sk-foot o-small o-dim" }, "esquerda: de onde veio · direita: pra onde foi · clique num grupo pra abrir · clique numa folha pra ver os lançamentos ",
+      wrap.append(h("div", { class: "o-sk-foot o-small o-dim" }, "esquerda: de onde veio · direita: pra onde foi (cartão pela data da compra) · clique num grupo pra abrir · clique numa folha pra ver os lançamentos ",
         P.btn("abrir tudo", () => { Object.keys(out).forEach((k) => st.open.add(k)); draw(); }, "ghost sm"), P.btn("fechar tudo", () => { st.open.clear(); st.showSmall = false; draw(); }, "ghost sm")));
       wrap.totals = { totalIn, totalOut, net };
     };
@@ -690,8 +691,8 @@
     const rent = -K.txOfMonth(m).filter((t) => t.m === "moradia" && t.c === "aluguel").reduce((s, t) => s + t.a, 0);
     const guardado = b && b.open != null ? b.close - b.open : null;
     const rows = [
-      { k: "btc", label: "BTC (DCA)", plan: pl.btc, real: a.cripto - Math.max(0, a.voltou), note: "enviado pra gateways cripto menos o que voltou" },
-      { k: "cdb", label: "CDB (o motor)", plan: pl.cdb, real: guardado, note: "aprox.: variação do saldo Itaú (conta + CDB) no mês" },
+      { k: "btc", label: "BTC e corretoras", plan: pl.btc, real: a.investLiq, note: "tudo que saiu pra investir (cripto, corretora, conta sua) menos o que voltou" },
+      { k: "cdb", label: "CDB (o motor)", plan: pl.cdb, real: guardado, note: "o quanto o saldo Itaú (conta + CDB) subiu no mês" },
       { k: "rent", label: "aluguel", plan: pl.rent, real: rent, note: rent ? "" : "pago fora do Itaú ou em outro mês (o aluguel é irregular)", inv: true },
     ];
     const bar = (real, plan, ok, cls) => h("div", { class: "o-planbar" }, plan ? [h("i", { class: cls || (ok ? "ok" : "warn"), style: { width: Math.min(100, (Math.max(0, real || 0) / plan) * 100 / 1.4) + "%" } }), h("span", { class: "o-planmark", style: { left: 100 / 1.4 + "%" } })] : null);
@@ -704,7 +705,7 @@
       }),
       h("div", { class: "o-planrow" }, h("div", { class: "o-planl" }, h("b", null, "piso de liquidez"), h("span", { class: "o-dim o-small" }, pl.floor ? "saldo Itaú no fim do mês; regra: nunca abaixo de " + K.moneyK(pl.floor) : "saldo Itaú no fim do mês")),
         bar(b ? b.close : 0, pl.floor, floorOk, floorOk === false ? "err" : "ok"), val(b ? b.close : null, pl.floor, floorOk === false ? "neg" : "")),
-      a.voltou > 0 || a.ambIn > 0 ? h("div", { class: "o-alert warn" }, "mão única? ", a.voltou > 0 ? K.moneyK(a.voltou) + " voltaram de cripto/corretora" : "", a.voltou > 0 && a.ambIn > 0 ? " e " : "", a.ambIn > 0 ? K.moneyK(a.ambIn) + " vieram de conta sua (salário ou resgate?)" : "", " neste mês.") : h("div", { class: "o-alert ok" }, "mão única: nada voltou de cripto ou corretora neste mês."),
+      a.voltou > 0 || a.ambIn > 0 ? h("div", { class: "o-alert warn" }, "mão única? ", K.moneyK(a.voltou + a.ambIn) + " voltaram de cripto, corretora ou conta sua neste mês.") : h("div", { class: "o-alert ok" }, "mão única: nada voltou de cripto, corretora ou conta sua neste mês."),
       [pl.cdb, pl.btc, pl.rent, pl.floor].some((x) => x == null) ? h("div", { class: "o-dim o-small" }, "metas sem valor ficam sem barra: defina em 'editar metas'.") : null);
   };
 
