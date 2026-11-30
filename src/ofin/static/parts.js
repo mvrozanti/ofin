@@ -688,12 +688,12 @@
 
   P.planBox = (ctx, m, o) => {
     const a = K.agg(m), b = K.balance(m), pl = K.S.plan;
-    const rent = -K.txOfMonth(m).filter((t) => t.m === "moradia" && t.c === "aluguel").reduce((s, t) => s + t.a, 0);
+    const rent = -K.txOfComp(m).filter((t) => t.m === "moradia" && t.c === "aluguel").reduce((s, t) => s + t.a, 0);
     const guardado = b && b.open != null ? b.close - b.open : null;
     const rows = [
       { k: "btc", label: "BTC e corretoras", plan: pl.btc, real: a.investLiq, note: "tudo que saiu pra investir (cripto, corretora, conta sua) menos o que voltou" },
       { k: "cdb", label: "CDB (o motor)", plan: pl.cdb, real: guardado, note: "o quanto o saldo Itaú (conta + CDB) subiu no mês" },
-      { k: "rent", label: "aluguel", plan: pl.rent, real: rent, note: rent ? "" : "pago fora do Itaú ou em outro mês (o aluguel é irregular)", inv: true },
+      { k: "rent", label: "aluguel", plan: pl.rent, real: rent, note: rent ? "o aluguel deste mês, mesmo se pago adiantado no fim do mês anterior" : "nenhum aluguel deste mês passou pelo Itaú", inv: true },
     ];
     const bar = (real, plan, ok, cls) => h("div", { class: "o-planbar" }, plan ? [h("i", { class: cls || (ok ? "ok" : "warn"), style: { width: Math.min(100, (Math.max(0, real || 0) / plan) * 100 / 1.4) + "%" } }), h("span", { class: "o-planmark", style: { left: 100 / 1.4 + "%" } })] : null);
     const val = (real, plan, cls) => h("div", { class: "o-num o-planv " + (cls || "") }, K.moneyK(real), h("span", { class: "o-dim" }, plan ? " / " + K.moneyK(plan) : " · sem meta"));

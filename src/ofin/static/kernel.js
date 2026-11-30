@@ -138,6 +138,7 @@
       t.flowSpend = t.flow === "gasto";
       t.dark = t.flowSpend && (K.DARK.includes(t.m) || !t.m);
       t.flowP = flowProposed(t);
+      t.cm = K.compMonth(t);
     }
     markOwnSalary();
   }
@@ -301,12 +302,19 @@
   K.docStatus = () => memo("docstatus", () => K.DOCS.map((d) => ({ d, r: K.recon(d) })));
 
   K.txOfMonth = (m) => memo("tom:" + m, () => K.TX.filter((t) => t.d.startsWith(m)));
+  K.txOfComp = (m) => memo("toc:" + m, () => K.TX.filter((t) => t.cm === m));
+  K.compMonth = (t) => (t.m === "moradia" && +t.d.slice(8) >= 25 ? K.nextM(t.d.slice(0, 7)) : t.d.slice(0, 7));
 
   K.agg = (m) => memo("agg:" + m, () => {
     const txs = m === "*" ? K.TX : K.txOfMonth(m);
     const a = { m, inc: 0, spend: 0, card: 0, bank: 0, dark: 0, darkN: 0, cdbInt: 0, salary: 0, flows: {}, bankFlows: {}, byMega: {}, byCat: {}, n: txs.length, uncategorizedTx: [] };
     for (const t of txs) {
       if (t.flow === "renda") { a.inc += t.a; if (t.c === "rendimento_cdb") a.cdbInt += t.a; if (t.c === "salario") a.salary += t.a; }
+      const fp = t.flowP;
+      if (fp && K.FLOWS[fp]) a.flows[fp] = (a.flows[fp] || 0) + (t.at === "BANK" ? t.a : -t.a);
+      if (t.at === "BANK" && fp && K.FLOWS[fp]) a.bankFlows[fp] = (a.bankFlows[fp] || 0) + t.a;
+    }
+    for (const t of m === "*" ? K.TX : K.txOfComp(m)) {
       if (t.flow === "gasto") {
         const v = t.at === "BANK" ? -t.a : t.a;
         a.spend += v; if (t.at === "CREDIT") a.card += v; else a.bank += v;
@@ -316,9 +324,6 @@
         a.byCat[ck] = (a.byCat[ck] || 0) + v;
         if (t.dark) { a.dark += v; a.darkN++; a.uncategorizedTx.push(t); }
       }
-      const fp = t.flowP;
-      if (fp && K.FLOWS[fp]) a.flows[fp] = (a.flows[fp] || 0) + (t.at === "BANK" ? t.a : -t.a);
-      if (t.at === "BANK" && fp && K.FLOWS[fp]) a.bankFlows[fp] = (a.bankFlows[fp] || 0) + t.a;
     }
     a.net = a.inc - a.spend;
     const f = a.flows, bf = a.bankFlows;
