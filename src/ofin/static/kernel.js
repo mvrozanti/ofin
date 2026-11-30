@@ -141,7 +141,23 @@
       t.cm = K.compMonth(t);
     }
     markOwnSalary();
+    matchRefunds();
   }
+
+  function matchRefunds() {
+    const debits = K.TX.filter((t) => t.at === "BANK" && t.flow === "gasto" && t.a < 0);
+    for (const t of K.TX) {
+      t.refundOf = null;
+      if (!(t.flow === "gasto" && t.at === "BANK" && t.a > 0)) continue;
+      const day = Date.parse(t.d), cents = Math.round(t.a * 100);
+      const within = (x, days) => { const dx = Date.parse(x.d); return dx <= day && day - dx <= days * 864e5; };
+      let hit = debits.filter((x) => within(x, 40) && Math.round(-x.a * 100) === cents).pop();
+      if (!hit) hit = debits.filter((x) => within(x, 3) && -x.a > t.a).pop();
+      t.refundOf = hit || null;
+    }
+  }
+  K.spendMega = (t) => (t.refundOf ? t.refundOf.m : t.m === "renda" ? "outros" : t.m) || "outros";
+  K.spendCat = (t) => (t.refundOf ? t.refundOf.c : t.m === "renda" ? "devolucao" : t.c) || "outros";
 
   function markOwnSalary() {
     const salMonths = new Set(K.TX.filter((t) => t.flowP === "salario" && t.a > 0).map((t) => t.d.slice(0, 7)));
@@ -155,10 +171,17 @@
     }
   }
 
+  const REFUND_CATS = new Set(["devolucao_pix", "devolucao", "ressarcimento"]);
+  function isRefund(t) {
+    if (t.at !== "BANK" || t.a <= 0 || t.sw || t.m === "internal") return false;
+    if (t.m === "renda") return REFUND_CATS.has(t.c) && !CRYPTO_RE.test(t.ds);
+    return t.m !== "pessoas";
+  }
   function flowOf(t) {
     if (t.at === "BANK") {
       if (t.sw) return "sweep";
       if (t.m === "internal") return "interno";
+      if (isRefund(t)) return "gasto";
       return t.a > 0 ? "renda" : "gasto";
     }
     if (t.m === "internal") return "interno";
@@ -318,9 +341,9 @@
       if (t.flow === "gasto") {
         const v = t.at === "BANK" ? -t.a : t.a;
         a.spend += v; if (t.at === "CREDIT") a.card += v; else a.bank += v;
-        const mg = t.m || "outros";
+        const mg = K.spendMega(t);
         a.byMega[mg] = (a.byMega[mg] || 0) + v;
-        const ck = mg + "|" + (t.c || "outros");
+        const ck = mg + "|" + K.spendCat(t);
         a.byCat[ck] = (a.byCat[ck] || 0) + v;
         if (t.dark) { a.dark += v; a.darkN++; a.uncategorizedTx.push(t); }
       }
