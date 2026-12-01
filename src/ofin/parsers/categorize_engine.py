@@ -40,7 +40,7 @@ def _norm(s: str) -> str:
 
 
 def _compile(rule: CategoryRule) -> CompiledRule:
-    pat = rule.pattern.lower()
+    pat = rule.pattern if rule.pattern_type == "regex" else rule.pattern.lower()
     compiled = None
     if rule.pattern_type == "regex":
         try:
@@ -172,7 +172,6 @@ async def apply_rules_to_all(
             sign=sign,
             is_international=bool(cc_meta.get("is_international")),
             fatura_category_hint=cc_meta.get("category_label"),
-            tx_id=tx.id if only_rule_id is not None else None,
         )
         if only_rule_id is not None and rule_id != only_rule_id:
             continue

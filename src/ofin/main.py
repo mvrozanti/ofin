@@ -70,6 +70,10 @@ async def private_guard(request: Request, call_next):
 
 @app.middleware("http")
 async def read_only_guard(request: Request, call_next):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/webhook"):
+        origin = request.headers.get("origin")
+        if origin and urllib.parse.urlsplit(origin).netloc not in {settings().forwarded_host, request.headers.get("host")}:
+            return JSONResponse({"error": "cross_origin"}, status_code=403)
     if settings().read_only and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         auth = getattr(request.state, "auth", None)
         if not (auth and auth.authed):
@@ -107,7 +111,8 @@ async def readonly_state() -> dict:
 async def login(request: Request, rd: str | None = None):
     cfg = settings()
     target = rd or str(request.headers.get("referer") or f"https://{cfg.forwarded_host}/")
-    if not target.startswith("https://" + cfg.forwarded_host):
+    parts = urllib.parse.urlsplit(target)
+    if parts.scheme != "https" or parts.netloc != cfg.forwarded_host:
         target = f"https://{cfg.forwarded_host}/"
     url = f"{cfg.auth_portal}/?rd={urllib.parse.quote(target, safe='')}"
     return RedirectResponse(url, status_code=302)

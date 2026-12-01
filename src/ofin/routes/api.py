@@ -19,6 +19,7 @@ from ..models import (
     TransactionTag,
 )
 from ..parsers.categorize_engine import apply_rules_to_all, reclassify_tx
+from .app import _rule_fields
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -265,27 +266,17 @@ async def categorize_tx(
         return {"ok": True, "mode": "once", "tx": _tx_to_dict(tx)}
 
     if mode == "rule":
-        pattern_type = payload.get("pattern_type", "contains")
-        pattern = (payload.get("pattern") or tx.description or tx.description_raw or "").lower().strip()
-        if not pattern:
-            raise HTTPException(400, "empty pattern")
-        if not mega or not category:
-            raise HTTPException(400, "mega+category required for rule mode")
-        account_type = payload.get("account_type")
-        sign = payload.get("sign")
-        priority = int(payload.get("priority") or 50)
-        rule = CategoryRule(
-            pattern_type=pattern_type,
-            pattern=pattern,
-            mega=mega,
-            category=category,
-            account_type=account_type or None,
-            sign=sign or None,
-            is_internal=bool(is_internal) if is_internal is not None else False,
-            priority=priority,
-            enabled=True,
-            notes=note or f"created from tx {tx_id}",
-        )
+        fields = _rule_fields({
+            "pattern_type": payload.get("pattern_type") or "contains",
+            "pattern": payload.get("pattern") or tx.description or tx.description_raw or "",
+            "mega": mega,
+            "category": category,
+            "account_type": payload.get("account_type"),
+            "sign": payload.get("sign"),
+            "is_internal": bool(is_internal),
+            "priority": payload.get("priority") if payload.get("priority") not in (None, "") else 50,
+        })
+        rule = CategoryRule(**fields, enabled=True, notes=note or f"created from tx {tx_id}")
         s.add(rule)
         await s.flush()
         affected, _ = await apply_rules_to_all(s, only_rule_id=rule.id)

@@ -94,7 +94,7 @@
   K.txSign = txSign;
 
   function compile(r) {
-    const c = { ...r, pat: (r.pattern || "").toLowerCase() };
+    const c = { ...r, pat: r.pattern_type === "regex" ? r.pattern || "" : (r.pattern || "").toLowerCase() };
     if (r.pattern_type === "regex") { try { c.re = new RegExp(c.pat, "i"); } catch (e) { c.re = null; c.bad = true; } }
     return c;
   }

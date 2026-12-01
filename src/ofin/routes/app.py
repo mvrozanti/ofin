@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -171,12 +171,14 @@ async def document_raw(doc_id: str, request: Request, s: AsyncSession = Depends(
 
 
 def _rule_fields(payload: dict) -> dict:
-    pattern = (payload.get("pattern") or "").strip().lower()
-    if not pattern:
-        raise HTTPException(400, "empty pattern")
     pattern_type = payload.get("pattern_type") or "contains"
     if pattern_type not in ("contains", "startswith", "exact", "regex"):
         raise HTTPException(400, "bad pattern_type")
+    pattern = (payload.get("pattern") or "").strip()
+    if pattern_type != "regex":
+        pattern = pattern.lower()
+    if not pattern:
+        raise HTTPException(400, "empty pattern")
     if pattern_type == "regex":
         try:
             re.compile(pattern)
@@ -184,6 +186,8 @@ def _rule_fields(payload: dict) -> dict:
             raise HTTPException(400, f"regex inválida: {e}")
     is_internal = bool(payload.get("is_internal"))
     mega = "internal" if is_internal else (payload.get("mega") or "").strip()
+    if not is_internal and mega == "internal":
+        raise HTTPException(400, "escolha um grupo")
     category = (payload.get("category") or "").strip()
     if not mega or not category:
         raise HTTPException(400, "mega and category required")
@@ -192,11 +196,38 @@ def _rule_fields(payload: dict) -> dict:
         "pattern": pattern,
         "mega": mega,
         "category": category,
-        "account_type": payload.get("account_type") or None,
-        "sign": payload.get("sign") or None,
+        "account_type": _choice(payload.get("account_type"), ("BANK", "CREDIT"), "account_type"),
+        "sign": _choice(payload.get("sign"), ("credit", "debit"), "sign"),
         "is_internal": is_internal,
-        "priority": int(payload.get("priority") if payload.get("priority") is not None else 100),
+        "priority": _int(payload.get("priority"), 100),
     }
+
+
+def _choice(v, allowed: tuple, name: str):
+    if v in (None, ""):
+        return None
+    if v not in allowed:
+        raise HTTPException(400, f"bad {name}")
+    return v
+
+
+def _int(v, default: int) -> int:
+    if v in (None, ""):
+        return default
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "número inválido")
+
+
+def _money(v) -> Decimal:
+    try:
+        d = Decimal(str(v).replace(",", "."))
+    except (InvalidOperation, ValueError):
+        raise HTTPException(400, "valor inválido")
+    if not d.is_finite() or d < 0:
+        raise HTTPException(400, "valor inválido")
+    return d
 
 
 @router.post("/api/rules")
@@ -224,6 +255,8 @@ async def rule_update(rule_id: int, request: Request, payload: dict = Body(...),
             "sign": r.sign, "is_internal": r.is_internal, "priority": r.priority,
         }
         merged.update({k: v for k, v in payload.items() if k in merged})
+        if "mega" in payload and "is_internal" not in payload:
+            merged["is_internal"] = payload["mega"] == "internal"
         for k, v in _rule_fields(merged).items():
             setattr(r, k, v)
     await s.flush()
@@ -303,7 +336,7 @@ async def plan_update(request: Request, payload: dict = Body(...), s: AsyncSessi
                 await s.delete(goals[kind])
             continue
         g = goals.get(kind) or Goal(kind=kind, name=name, currency_code="BRL")
-        g.target_amount = Decimal(str(v))
+        g.target_amount = _money(v)
         s.add(g)
     await s.commit()
     return {"ok": True}
@@ -315,6 +348,6 @@ async def budget_update(mega: str, request: Request, payload: dict = Body(...), 
     await s.execute(delete(Budget).where(Budget.mega == mega, Budget.category.is_(None)))
     amount = payload.get("amount")
     if amount:
-        s.add(Budget(mega=mega, category=None, period="monthly", amount=Decimal(str(amount)), currency_code="BRL", enabled=True))
+        s.add(Budget(mega=mega, category=None, period="monthly", amount=_money(amount), currency_code="BRL", enabled=True))
     await s.commit()
     return {"ok": True}

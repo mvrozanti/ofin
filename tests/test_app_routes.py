@@ -39,3 +39,74 @@ def test_old_pages_redirect_to_new_tabs():
 def test_plan_kinds_are_unique():
     kinds = [k for k, _ in PLAN_KINDS.values()]
     assert len(kinds) == len(set(kinds))
+
+
+def test_regex_keeps_case_so_escapes_survive():
+    f = _rule_fields({"pattern": r"^TED \S+ X", "pattern_type": "regex", "mega": "outros", "category": "x"})
+    assert f["pattern"] == r"^TED \S+ X"
+    g = _rule_fields({"pattern": "ABC", "mega": "outros", "category": "x"})
+    assert g["pattern"] == "abc"
+
+
+def test_unticking_internal_needs_a_group():
+    with pytest.raises(HTTPException):
+        _rule_fields({"pattern": "abc", "mega": "internal", "category": "x", "is_internal": False})
+
+
+@pytest.mark.parametrize("bad", [{"sign": "both"}, {"account_type": "conta"}, {"priority": "alta"}])
+def test_rule_rejects_bad_fields(bad):
+    with pytest.raises(HTTPException):
+        _rule_fields({"pattern": "abc", "mega": "outros", "category": "x", **bad})
+
+
+def test_money_parsing():
+    from decimal import Decimal
+
+    from ofin.routes.app import _money
+
+    assert _money("1,5") == Decimal("1.5")
+    assert _money(2000) == Decimal("2000")
+    for bad in ("abc", "-1", "nan", "inf"):
+        with pytest.raises(HTTPException):
+            _money(bad)
+
+
+def test_engine_regex_is_not_lowercased():
+    from types import SimpleNamespace
+
+    from ofin.parsers.categorize_engine import _compile
+
+    rule = SimpleNamespace(id=1, pattern_type="regex", pattern=r"\S+ x", account_type=None, sign=None, mega="outros", category="x", is_internal=False, priority=1)
+    c = _compile(rule)
+    assert c.compiled_re.search("abc x")
+    assert not c.compiled_re.search("   x")
+
+
+def _client(monkeypatch, authed):
+    import ofin.main as main
+    from fastapi.testclient import TestClient
+    from ofin.auth import AuthState
+
+    async def fake(cookie):
+        return AuthState(authed=authed, user="t" if authed else None)
+
+    monkeypatch.setattr(main, "probe", fake)
+    return TestClient(main.app)
+
+
+def test_login_rejects_lookalike_host(monkeypatch):
+    from urllib.parse import quote
+
+    c = _client(monkeypatch, False)
+    r = c.get("/login", params={"rd": "https://ofin.mvr.ac.evil.com/x"}, follow_redirects=False)
+    assert r.status_code == 302
+    assert quote("https://ofin.mvr.ac/", safe="") in r.headers["location"]
+    r = c.get("/login", params={"rd": "https://ofin.mvr.ac/m/2026-10"}, follow_redirects=False)
+    assert quote("https://ofin.mvr.ac/m/2026-10", safe="") in r.headers["location"]
+
+
+def test_cross_origin_writes_are_refused(monkeypatch):
+    c = _client(monkeypatch, True)
+    r = c.post("/api/recategorize", headers={"origin": "https://evil.mvr.ac"})
+    assert r.status_code == 403
+    assert r.json()["error"] == "cross_origin"
