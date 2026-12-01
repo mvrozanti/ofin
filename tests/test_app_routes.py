@@ -110,3 +110,27 @@ def test_cross_origin_writes_are_refused(monkeypatch):
     r = c.post("/api/recategorize", headers={"origin": "https://evil.mvr.ac"})
     assert r.status_code == 403
     assert r.json()["error"] == "cross_origin"
+
+
+def test_snapshot_endpoint_validates_input(monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+
+    from ofin.routes.app import _snapshot_fields
+
+    f = _snapshot_fields({"source": " BTG ", "asset": "cdb", "value_brl": "4000", "taken_at": "2026-11-30"})
+    assert f == {"source": "btg", "asset": "CDB", "value_brl": Decimal("4000.00"), "taken_at": date(2026, 11, 30), "note": None}
+    good = {"source": "btg", "asset": "CDB", "value_brl": "4000.00", "taken_at": "2026-11-30"}
+    bad_inputs = [
+        {"source": ""}, {"source": "b t g"}, {"value_brl": "abc"}, {"value_brl": -5}, {"value_brl": None},
+        {"value_brl": "nan"}, {"value_brl": "1e20"}, {"taken_at": "30/11/2026"}, {"taken_at": None}, {"taken_at": "2999-01-01"},
+    ]
+    for bad in bad_inputs:
+        with pytest.raises(HTTPException) as e:
+            _snapshot_fields({**good, **bad})
+        assert e.value.status_code == 400
+    c = _client(monkeypatch, True)
+    for bad in bad_inputs:
+        r = c.post("/api/snapshots", json={**good, **bad})
+        assert r.status_code == 400, bad
+    assert c.post("/api/snapshots", json=good, headers={"origin": "https://evil.mvr.ac"}).status_code == 403

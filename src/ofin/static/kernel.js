@@ -5,14 +5,14 @@
   const MEGA_PT = {
     renda: "renda", moradia: "moradia", alimentacao: "alimentação", transporte: "transporte", saude: "saúde",
     assinatura: "assinaturas", compra_loja: "compras (loja)", compra_online: "compras (online)", utilidades: "contas da casa",
-    pessoas: "pessoas", doacao: "doações", transferencia: "transferência sem destino", pix_out: "pix sem destino",
-    saque: "saque", taxas: "taxas", financeiro: "financeiro", internal: "interno", emprestimo: "empréstimos", outros: "outros",
+    pessoas: "pessoas", doacao: "doações", transferencia: "TED sem categoria", pix_out: "PIX sem categoria",
+    saque: "saque", taxas: "taxas", financeiro: "financeiro", internal: "entre suas contas", emprestimo: "empréstimos", outros: "outros",
   };
   const CAT_PT = {
     salario: "salário", rendimento_cdb: "rendimento CDB", credito_cartao: "crédito cartão", devolucao_pix: "devolução pix",
-    devolucao: "devolução", ressarcimento: "ressarcimento", pix_recebido: "pix recebido", sispag: "sispag",
+    devolucao: "devolução", ressarcimento: "ressarcimento", pix_recebido: "pix recebido", sispag: "pagamento de empresa (SISPAG)",
     alimentacao: "alimentação", saude: "saúde", farmacia: "farmácia", condominio: "condomínio",
-    transferencia_propria: "entre contas suas", gateway_qr: "pagamento por QR", eletronicos: "eletrônicos",
+    transferencia_propria: "entre suas contas", gateway_qr: "pagamento por QR", eletronicos: "eletrônicos",
     restaurante: "restaurante", delivery_ifood: "delivery (iFood)", delivery: "delivery", fundo_investimento: "fundo de investimento",
     pagamento_cartao: "pagamento da fatura", pagamento_fatura: "pagamento da fatura", iof: "IOF", mercado: "mercado",
     padaria: "padaria", gasolina: "gasolina", uber: "Uber", "99taxi": "99", metro: "metrô", estacionamento: "estacionamento",
@@ -24,16 +24,38 @@
     shopee: "Shopee", shein: "Shein", alipay: "AliExpress/Alipay", aliexpress: "AliExpress", magalu: "Magalu",
     marketp: "marketplace", dlocal: "dLocal", equipamento: "equipamento", pix_pessoa: "pix pra pessoa",
     pix_pagamento: "pix pra empresa", ted: "TED", doc: "DOC", saque: "saque", compra_online: "compra online",
-    debito_automatico: "débito automático", latam: "gateway cripto (LATAM)", aibr: "gateway cripto (AIBR)",
-    gowd: "Binance (GOWD)", pagali: "gateway cripto (PAGALI)", bifinity: "Binance (Bifinity)", novadax: "NovaDAX (cripto)", roupas: "roupas", governo: "governo (taxas e multas)", investimento: "TED p/ corretora",
-    sweep_resgate: "resgate CDB automático", sweep_aplicacao: "aplicação CDB automática", saldo_cdb: "saldo CDB",
+    debito_automatico: "débito automático", latam: "cripto (LATAM)", aibr: "cripto (AIBR)",
+    gowd: "Binance (GOWD)", pagali: "cripto (PAGALI)", bifinity: "Binance (Bifinity)", novadax: "cripto (NovaDAX)", roupas: "roupas", governo: "governo (taxas e multas)", investimento: "corretora",
+    sweep_resgate: "CDB → conta (automático)", sweep_aplicacao: "conta → CDB (automático)", saldo_cdb: "saldo CDB",
     estorno: "estorno", devolucao_saldo_credor: "devolução de saldo credor", outros: "outros",
+    resgate_investimento: "voltou da corretora", restituicao_ir: "restituição do IR", correios: "Correios", jogos: "jogos", manutencao: "manutenção",
+    tarifa: "tarifa do banco", familia: "família", doceria: "doceria", youtube_super: "YouTube (Super Chat)", givesendgo: "vaquinha (GiveSendGo)",
+    compra_debito: "compra no débito", internacional_outros: "compra internacional", google: "Google", tinder: "Tinder",
   };
   K.megaLabel = (m) => MEGA_PT[m || "outros"] || (m || "outros").replace(/_/g, " ");
   K.catLabel = (m, c) => {
     if (!c || c === "outros" || c === "uncategorized") return K.megaLabel(m);
     if (/^pessoa_[a-z]{2}$/i.test(c)) return c.replace("_", " ").replace(/ ([a-z]{2})$/i, (x, y) => " " + y.toUpperCase());
     return CAT_PT[c] || c.replace(/_/g, " ");
+  };
+  K.catName = (c) => (!c || c === "outros" || c === "uncategorized" ? "" : CAT_PT[c] || c.replace(/_/g, " "));
+  K.catFromLabel = (s, prefer) => {
+    const v = (s || "").trim();
+    if (!v) return "";
+    const n = v.toLowerCase();
+    if (prefer && K.catName(prefer).toLowerCase() === n) return prefer;
+    const hit = Object.keys(CAT_PT).find((k) => CAT_PT[k].toLowerCase() === n);
+    return hit || v;
+  };
+  K.pl = (n, one, many) => K.int(n) + " " + (n === 1 ? one : many || one + "s");
+  const FX_SYM = { USD: "US$", EUR: "€", GBP: "£", BRL: "R$" };
+  K.fxText = (fx, withRate) => {
+    if (!fx || !fx[1] || fx[1] === "BRL" || fx[0] == null) return "";
+    const nfx = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const nfr = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    const sym = FX_SYM[fx[1]] || fx[1];
+    const orig = K.S && K.S.hide ? sym + " •••" : sym + " " + nfx.format(fx[0]);
+    return withRate && fx[2] ? orig + " a R$ " + nfr.format(fx[2]) : orig;
   };
 
   const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -81,7 +103,7 @@
     lock: false, hide: false, month: null, today: new Date().toISOString().slice(0, 10), user: null,
     overrides: new Map(), loans: new Map(), notes: new Map(), closed: new Set(), caveat: new Set(), views: [],
     plan: { cdb: null, btc: null, floor: null, rent: null, fireMonthly: null, budgets: {} },
-    rules: [], log: [],
+    rules: [], log: [], snaps: [],
   };
   try { K.S.hide = localStorage.getItem("ofin:hide") === "1"; } catch (e) {}
   const subs = new Set();
@@ -276,19 +298,19 @@
     salario: { label: "salário", sign: 1, group: "entrou" },
     renda_outra: { label: "outras entradas", sign: 1, group: "entrou" },
     rendimento: { label: "rendimento do CDB", sign: 1, group: "entrou" },
-    salario_conta_sua: { label: "salário por PIX de outra conta sua (provável)", sign: 1, group: "entrou", q: "PIX seu perto do dia 15 ou do fim do mês, entre R$ 1k e R$ 7k, num mês sem salário por TED" },
-    conta_sua_entrada: { label: "veio de outra conta sua", sign: 1, group: "voltou", q: "PIX de outra conta no seu nome que não parece salário; conta como dinheiro voltando dos investimentos" },
-    voltou: { label: "voltou de cripto/corretora", sign: 1, group: "voltou" },
+    salario_conta_sua: { label: "salário (PIX da sua outra conta)", sign: 1, group: "entrou" },
+    conta_sua_entrada: { label: "da sua conta em outro banco", sign: 1, group: "voltou" },
+    voltou: { label: "voltou dos investimentos", sign: 1, group: "voltou" },
     estorno: { label: "estornos", sign: 1, group: "entrou" },
     gasto: { label: "gastos", sign: -1, group: "saiu" },
     fatura_paga: { label: "fatura do cartão paga", sign: -1, group: "saiu" },
     cripto: { label: "enviado pra cripto", sign: -1, group: "investido" },
     corretora: { label: "enviado pra corretora", sign: -1, group: "investido" },
-    conta_sua_saida: { label: "foi pra outra conta sua", sign: -1, group: "investido", q: "PIX pra outra conta no seu nome (BTG, Binance…); conta como investido" },
-    emprestou: { label: "emprestou", sign: -1, group: "emprestimo", q: "dinheiro que alguém te deve; não é gasto" },
-    estornado: { label: "devolvido (estorno)", sign: 0, group: "interno" },
+    conta_sua_saida: { label: "pra sua conta em outro banco", sign: -1, group: "investido" },
+    emprestou: { label: "emprestou", sign: -1, group: "emprestimo" },
+    estornado: { label: "estornado", sign: 0, group: "interno" },
     devolveram: { label: "te devolveram (empréstimo)", sign: 1, group: "emprestimo" },
-    interno: { label: "outros internos", sign: -1, group: "interno" },
+    interno: { label: "outras movimentações entre contas", sign: -1, group: "interno" },
   };
 
   function docsFor() {
@@ -370,20 +392,20 @@
     if (doc.t === "extrato") {
       let rc = 0, rd = 0, sc = 0, sd = 0;
       for (const t of txs) { if (t.sw) { if (t.a > 0) sc += t.a; else sd -= t.a; } else { if (t.a > 0) rc += t.a; else rd -= t.a; } }
-      row("Σ entradas", s.entradas_total, rc, "soma das linhas de crédito, sem o vai-e-vem automático do CDB");
-      row("Σ saídas", s.saidas_total, rd, "soma das linhas de débito, sem o vai-e-vem do CDB");
-      row("Σ aplicações automáticas (CDB)", s.sweep_debit_total, sd, "");
-      row("Σ resgates automáticos (CDB)", s.sweep_credit_total, sc, "");
-      if (s.opening_balance != null && s.closing_balance != null) row("saldo inicial + movimento = saldo final", s.closing_balance, +s.opening_balance + rc - rd, "a cadeia de saldo do mês");
+      row("soma das entradas", s.entradas_total, rc, "sem o dinheiro que voltou do CDB automático");
+      row("soma das saídas", s.saidas_total, rd, "sem o dinheiro que foi pro CDB automático");
+      row("soma do que foi pro CDB (automático)", s.sweep_debit_total, sd, "");
+      row("soma do que voltou do CDB (automático)", s.sweep_credit_total, sc, "");
+      if (s.opening_balance != null && s.closing_balance != null) row("saldo inicial + entradas − saídas = saldo final", s.closing_balance, +s.opening_balance + rc - rd, "");
     } else {
       let dom = 0, intl = 0, pay = 0, iofLines = 0;
       for (const t of txs) { if (t.k === "payment") pay += t.a; else if (t.k === "iof") iofLines += t.a; else if (t.intl) intl += t.a; else dom += t.a; }
       const iof = +(s.iof_repasse || 0);
-      row("Σ lançamentos nacionais", s.domestic_subtotal, dom, "compras em reais");
+      row("soma dos lançamentos nacionais", s.domestic_subtotal, dom, "compras em reais");
       const intlCred = +(s.international_credits || 0);
-      row("Σ lançamentos internacionais", s.international_subtotal == null ? null : +s.international_subtotal - intlCred, intl, "compras em dólar convertidas, sem o IOF" + (intlCred ? "; o subtotal impresso não inclui " + K.money(intlCred) + " de créditos internacionais" : ""));
+      row("soma dos lançamentos internacionais", s.international_subtotal == null ? null : +s.international_subtotal - intlCred, intl, "compras em dólar convertidas, sem o IOF" + (intlCred ? "; o subtotal impresso não inclui " + K.money(intlCred) + " de créditos internacionais" : ""));
       if (iof || iofLines) row("IOF lançado = IOF do resumo", iof, iofLines, "o 'repasse de IOF' vira uma linha de gasto na data do fechamento");
-      row("Σ pagamentos", s.payment_amount, pay, "o que você pagou da fatura anterior");
+      row("soma dos pagamentos", s.payment_amount, pay, "o que você pagou da fatura anterior");
       if (s.current_charges != null) row("nacional + internacional + IOF = lançamentos atuais", s.current_charges, dom + intl + iof, "o total que o banco imprime");
     }
     const bad = rows.filter((r) => r.ok === false);
@@ -487,17 +509,17 @@
       { k: "salario", label: "salário", v: f.salario || 0 },
       { k: "renda_outra", label: "outras entradas", v: (f.renda_outra || 0) + (f.estorno || 0) },
       { k: "rendimento", label: "rendimento do CDB", v: f.rendimento || 0 },
-      { k: "salario_conta_sua", label: "salário por PIX de outra conta sua", v: f.salario_conta_sua || 0, q: true },
-      { k: "conta_sua_entrada", label: "veio de outra conta sua", v: f.conta_sua_entrada || 0, q: true },
-      { k: "voltou", label: "voltou de cripto/corretora", v: f.voltou || 0 },
+      { k: "salario_conta_sua", label: "salário (PIX da sua outra conta)", v: f.salario_conta_sua || 0 },
+      { k: "conta_sua_entrada", label: "da sua conta em outro banco", v: f.conta_sua_entrada || 0 },
+      { k: "voltou", label: "voltou dos investimentos", v: f.voltou || 0 },
       { k: "gasto", label: "gastos na conta", v: -bankGasto },
       { k: "fatura_paga", label: "fatura do cartão paga", v: f.fatura_paga || 0 },
       { k: "cripto", label: "enviado pra cripto", v: f.cripto || 0 },
       { k: "corretora", label: "enviado pra corretora", v: f.corretora || 0 },
-      { k: "conta_sua_saida", label: "foi pra outra conta sua", v: f.conta_sua_saida || 0, q: true },
+      { k: "conta_sua_saida", label: "pra sua conta em outro banco", v: f.conta_sua_saida || 0 },
       { k: "emprestou", label: "emprestou", v: f.emprestou || 0 },
       { k: "devolveram", label: "te devolveram (empréstimo)", v: f.devolveram || 0 },
-      { k: "interno", label: "outros internos", v: f.interno || 0 },
+      { k: "interno", label: "outras movimentações entre contas", v: f.interno || 0 },
     ].filter((x) => Math.abs(x.v) >= 0.005);
     const sum = steps.reduce((s, x) => s + x.v, 0);
     const res = b && b.open != null && b.close != null ? Math.round((b.close - (b.open + sum)) * 100) / 100 : null;
@@ -575,14 +597,14 @@
     if (!c) issues.push({ sev: "err", k: "sem_extrato", t: "sem extrato deste mês" });
     else if (c.miss.some((x) => x.k === "extrato")) issues.push({ sev: "err", k: "cobertura", t: "falta o extrato deste mês: os totais vão mudar" });
     else if (!c.complete) issues.push({ sev: "info", k: "cobertura", t: "os totais estão fechados (vêm do extrato); só as categorias do cartão estão incompletas: " + K.covReason(c) });
-    if (a.salaryOwn > 0) issues.push({ sev: "info", k: "salario_provavel", t: K.moneyK(a.salaryOwn) + " de PIX seus contados como salário pela outra conta (provável)" });
-    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou no Itaú este mês (" + K.moneyK(a.entrouP + a.rendP) + "), então 'sobrou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram de outra conta sua" : "") });
-    if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: a.darkN + " gasto(s) sem destino somando " + K.moneyK(a.dark) });
-    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra investir (cripto, corretora ou outra conta sua)" });
+    if (a.salaryOwn > 0) issues.push({ sev: "info", k: "salario_provavel", t: K.moneyK(a.salaryOwn) + " de salário chegaram por PIX da sua conta em outro banco" });
+    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou no Itaú este mês (" + K.moneyK(a.entrouP + a.rendP) + "), então 'sobrou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram da sua conta em outro banco" : "") });
+    if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: K.pl(a.darkN, "gasto sem categoria", "gastos sem categoria") + " somando " + K.moneyK(a.dark) });
+    if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " foram pra investimentos (cripto, corretora ou sua conta em outro banco)" });
     const wf = K.waterfall(m);
     if (wf.residual !== null && Math.abs(wf.residual) >= 0.01) issues.push({ sev: "err", k: "nao_bate", t: "o saldo não fecha: sobra " + K.money(wf.residual) + " sem explicação" });
     const ex = K.coverage().ex.get(m);
-    if (ex) { const r = K.recon(ex); if (!r.ok) issues.push({ sev: "err", k: "recon", t: "o extrato não confere com o PDF (" + r.bad.length + " linha(s))" }); }
+    if (ex) { const r = K.recon(ex); if (!r.ok) issues.push({ sev: "err", k: "recon", t: "o extrato não confere com o PDF (" + K.pl(r.bad.length, "soma não bate", "somas não batem") + ")" }); }
     const level = issues.some((x) => x.sev === "err") ? "baixa" : issues.some((x) => x.sev === "warn") ? "média" : "alta";
     return { level, issues, cov: c };
   };
@@ -604,7 +626,7 @@
     if (!r.ok) return r;
     try { await K.reload(); } catch (e) { return { ok: false, why: "gravei, mas não consegui recarregar a página: atualize" }; }
     r.changed = K.changedSince(snap);
-    if (label) K.S.log.unshift({ when: Date.now(), t: label + (r.changed ? " · " + r.changed + " lançamentos mudaram" : "") });
+    if (label) K.S.log.unshift({ when: Date.now(), t: label + (r.changed ? " · " + K.pl(r.changed, "lançamento mudou", "lançamentos mudaram") : "") });
     return r;
   };
   K.categorize = async (ids, body) => {
@@ -664,9 +686,11 @@
   });
 
   K.csv = (txs) => {
-    const esc = (s) => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"';
+    const esc = (s) => { const v = String(s == null ? "" : s); return '"' + (/^[=+\-@\t\r]/.test(v) ? "'" + v : v).replace(/"/g, '""') + '"'; };
     const lines = ["data,conta,valor,fluxo,grupo,categoria,origem,descricao"];
-    for (const t of txs) lines.push([t.d, t.at === "BANK" ? "conta" : "cartao", t.a.toFixed(2), t.flowP, K.megaLabel(t.m), esc(K.catLabel(t.m, t.c)), t.src, esc(t.ds)].join(","));
+    const flowName = (t) => (t.flowP === "sweep" ? "vai-e-vem automático do CDB" : t.flowP === "gasto" ? "gasto" : K.FLOWS[t.flowP] ? K.FLOWS[t.flowP].label : t.flowP);
+    const srcName = { manual: "à mão", regra: "regra", auto: "automática" };
+    for (const t of txs) lines.push([esc(t.d), esc(t.at === "BANK" ? "conta" : "cartão"), t.a.toFixed(2), esc(flowName(t)), esc(K.megaLabel(t.m)), esc(K.catLabel(t.m, t.c)), esc(srcName[t.src] || t.src), esc(t.ds)].join(","));
     return lines.join("\n");
   };
 
@@ -676,6 +700,7 @@
     del(name) { K.S.views = K.S.views.filter((x) => x.name !== name); try { localStorage.setItem("ofin-deck:views", JSON.stringify(K.S.views)); } catch (e) {} K.emit("views"); },
   };
 
+  K.saveSnapshot = (snap) => K.write("POST", "/api/snapshots", snap, "saldo " + (snap.asset ? snap.asset + " " : "") + String(snap.source || "").toUpperCase() + " atualizado");
   K.loanMark = (id) => K.write("POST", "/api/loans/toggle", { tx_id: id }, "empréstimo marcado/desmarcado");
 
   K.events = () => memo("events", () => {
@@ -721,6 +746,7 @@
     K.S.today = D.today || K.S.today;
     K.S.user = D.user || null;
     K.S.lock = !D.can_write;
+    K.S.snaps = (D.snaps || []).map((x) => ({ source: x.source, asset: x.asset, v: +x.value_brl, d: x.taken_at, note: x.note || null }));
     K.VICTIM = null;
     cache.clear();
     classifyAll();

@@ -63,7 +63,7 @@
   };
   P.confList = (c, ctx) => h("div", { class: "o-conflist" },
     h("div", { class: "o-pop-h" }, "o que pesa neste número"),
-    c.issues.length ? c.issues.map((i) => h("div", { class: "o-issue " + i.sev }, h("span", { class: "o-dot " + i.sev }), h("span", null, i.t))) : h("div", { class: "o-issue ok" }, h("span", { class: "o-dot ok" }), "extrato, as duas faturas e a cadeia de saldo conferem"));
+    c.issues.length ? c.issues.map((i) => h("div", { class: "o-issue " + i.sev }, h("span", { class: "o-dot " + i.sev }), h("span", null, i.t))) : h("div", { class: "o-issue ok" }, h("span", { class: "o-dot ok" }), "extrato, as duas faturas e o saldo do mês conferem"));
 
   P.popover = (ctx, anchor, content) => {
     const root = ctx.root;
@@ -87,13 +87,41 @@
 
   P.lockNote = () => K.S.lock ? h("div", { class: "o-lock" }, P.icon("lock"), "somente leitura: esta instância não grava nada. As mudanças ficam desabilitadas com o motivo à vista.") : null;
 
-  P.srcBadge = (t) => t.src === "manual" ? P.chip("à mão", "warn", "categoria definida manualmente") : t.src === "regra" ? P.chip("regra #" + t.rule, "", "classificada pela regra #" + t.rule) : P.chip("automático", "ghost", "sem regra: classificador de fábrica");
+  P.srcBadge = (t) => t.src === "manual" ? P.chip("à mão", "warn", "categoria escolhida à mão") : t.src === "regra" ? P.chip("regra", "", "regra #" + t.rule) : P.chip("automática", "ghost", "sem regra: classificada automaticamente");
 
-  P.flowBadge = (t) => {
+  const isRefundRow = (t) => t.flow === "gasto" && ((t.at === "BANK" && t.a > 0) || (t.at === "CREDIT" && t.a < 0));
+  const loanWho = (t) => (t.m === "emprestimo" && K.catName(t.c) ? K.catLabel(t.m, t.c) : null);
+  const FLOWTONE_TXT = { entrou: "pos", voltou: "pos", investido: "acc", emprestimo: "acc", interno: "o-dim" };
+  P.txLabel = (t) => {
+    if (isRefundRow(t)) return { text: t.refundTax ? "IOF devolvido" : t.refundOf ? "devolução de " + K.catLabel(t.refundOf.m, t.refundOf.c) + " de " + K.dShort(t.refundOf.d) : "devolução", tone: "pos" };
+    if (t.flow === "gasto") return t.dark ? { text: "sem categoria", chip: "warn", title: K.catLabel(t.m, t.c) } : { text: K.catLabel(t.m, t.c) };
+    if (t.flowP === "emprestou") { const who = loanWho(t); return { text: who ? "emprestado ao " + who : "emprestado (a receber)", tone: "acc" }; }
+    if (t.flowP === "devolveram") { const who = loanWho(t); return { text: who ? who + " te devolveu" : "te devolveram", tone: "acc" }; }
+    if (t.flowP === "renda_outra" && K.catName(t.c)) return { text: t.m === "pessoas" ? "recebido de " + K.catLabel(t.m, t.c) : K.catLabel(t.m, t.c), tone: "pos" };
+    if (t.flowP === "interno" && K.catName(t.c)) return { text: K.catLabel(t.m, t.c), tone: "o-dim" };
     const f = K.FLOWS[t.flowP];
-    if (!f || t.flowP === "gasto") return null;
-    const tone = { entrou: "ok", voltou: "ok", investido: "acc", emprestimo: "acc", ambíguo: "warn", saiu: "", interno: "ghost" }[f.group] || "";
-    return P.chip(f.label, tone, f.q || null);
+    if (f) return { text: f.label, tone: FLOWTONE_TXT[f.group] || "" };
+    return { text: K.catLabel(t.m, t.c), tone: t.sw ? "o-dim" : "" };
+  };
+  P.countsAs = (t) => {
+    if (t.sw) return "vai-e-vem automático do CDB (não conta)";
+    const v = K.money(Math.abs(t.a));
+    if (isRefundRow(t)) return t.refundTax ? "devolução: abate " + v + " de IOF" : t.refundOf ? "devolução: abate " + v + " de " + K.catLabel(t.refundOf.m, t.refundOf.c) + " de " + K.dShort(t.refundOf.d) : "devolução: abate " + v + " de " + K.megaLabel(K.spendMega(t));
+    if (t.flow === "gasto") return t.dark ? "gasto sem categoria" : "gasto em " + K.megaLabel(t.m);
+    if (t.flowP === "estornado") { const o = t.reversalOf || t.reversedBy; return o ? "estornado: anula o lançamento de " + K.dShort(o.d) + " (" + K.money(o.a) + "), não conta" : "estornado, não conta"; }
+    if (t.flowP === "interno") return t.k === "payment" || /^pagamento_/.test(t.c || "") ? "pagamento da fatura" : t.c === "devolucao_saldo_credor" ? "devolução de saldo credor do cartão" : "entre suas contas";
+    if (t.flowP === "emprestou" || t.flowP === "devolveram") return P.txLabel(t).text;
+    return K.FLOWS[t.flowP] ? K.FLOWS[t.flowP].label : K.catLabel(t.m, t.c);
+  };
+  const PT_TYPE = { contains: "contém", startswith: "começa com", exact: "é igual a", regex: "segue o padrão" };
+  P.ruleText = (r) => "descrição " + (PT_TYPE[r.pattern_type] || "contém") + ' "' + r.pattern + '"' + (r.account_type ? " · só " + (r.account_type === "BANK" ? "conta" : "cartão") : "") + (r.sign ? " · só " + (r.sign === "debit" ? "saída" : "entrada") : "");
+  P.conflictText = (cs) => {
+    const list = cs.filter((c) => c.rule);
+    if (!list.length) return "";
+    const n = list.reduce((x, c) => x + c.n, 0);
+    const minP = Math.min(...list.map((c) => c.rule.priority));
+    const who = list.length === 1 ? "a regra #" + list[0].rule.id + " já decide " : "as regras " + list.map((c) => "#" + c.rule.id + " (" + K.int(c.n) + ")").join(", ") + " já decidem ";
+    return who + K.int(n) + " desses; " + (minP > 0 ? "use um número de ordem menor que " + minP : "desligue ou edite " + (list.length === 1 ? "essa regra" : "essas regras"));
   };
 
   P.txRow = (ctx, t, opts) => {
@@ -106,8 +134,8 @@
     tr.append(
       h("td", { class: "o-num o-dim" }, K.dShort(t.d), h("span", { class: "o-yr" }, "/" + t.d.slice(2, 4))),
       h("td", { class: "o-acc" }, t.at === "BANK" ? "conta" : "cartão"),
-      h("td", { class: "o-desc" }, h("span", null, t.ds), t.fx ? h("span", { class: "o-fx" }, " " + t.fx[0] + " " + t.fx[1]) : null),
-      h("td", { class: "o-cat" }, t.dark ? P.chip("sem destino", "warn") : null, h("span", null, K.catLabel(t.m, t.c)), " ", P.flowBadge(t), t.flow === "gasto" && ((t.at === "BANK" && t.a > 0) || (t.at === "CREDIT" && t.a < 0)) ? P.chip(t.refundTax ? "devolve IOF" : t.refundOf ? "devolve " + K.catLabel(t.refundOf.m, t.refundOf.c) + " de " + K.dShort(t.refundOf.d) + (t.refundExact ? "" : " (provável)") : "devolução", "ok") : null, K.S.loans.has(t.id) ? P.chip("a receber", "acc") : null),
+      h("td", { class: "o-desc" }, h("span", null, t.ds), K.fxText(t.fx) ? h("span", { class: "o-fx" }, " " + K.fxText(t.fx)) : null),
+      h("td", { class: "o-cat" }, (() => { const l = P.txLabel(t); return l.chip ? P.chip(l.text, l.chip, l.title) : h("span", { class: l.tone || null, title: l.title || null }, l.text); })()),
       h("td", { class: "o-r" }, P.money(t.at === "BANK" ? t.a : -t.a)),
       opts && opts.noSrc ? null : h("td", { class: "o-src" }, P.srcBadge(t)));
     return tr;
@@ -124,14 +152,12 @@
       const pages = Math.max(1, Math.ceil(sorted.length / size));
       if (st.page >= pages) st.page = pages - 1;
       const rows = sorted.slice(st.page * size, st.page * size + size);
-      const th = (label, key) => h("th", { class: key === "valor" ? "o-r" : null }, key ? h("button", { type: "button", class: "o-sort" + (st.sort === key ? " on" : ""), on: { click: () => { st.dir = st.sort === key && st.dir === "desc" ? "asc" : "desc"; st.sort = key; draw(); } } }, label, st.sort === key ? (st.dir === "desc" ? " ↓" : " ↑") : "") : label);
-      const selAll = o.select ? h("input", { type: "checkbox", "aria-label": "marcar a página", checked: rows.length && rows.every((r) => st.sel.has(r.id)), on: { change: (e) => { rows.forEach((r) => (e.target.checked ? st.sel.add(r.id) : st.sel.delete(r.id))); draw(); } } }) : null;
       const table = h("table", { class: "o-table" + (o.dense ? " dense" : "") },
-        h("thead", null, h("tr", null, o.select ? h("th", { class: "o-cb" }, selAll) : null, th("data", "data"), th("conta"), th("descrição", "desc"), th("categoria", "cat"), th("valor", "valor"), o.noSrc ? null : th("origem"))),
+        P.txHead({ state: st, rows, select: o.select, noSrc: o.noSrc, onSort: draw, onSel: draw }),
         h("tbody", null, rows.length ? rows.map((t) => P.txRow(ctx, t, { sel: o.select ? st.sel : null, onSel: draw, noSrc: o.noSrc })) : h("tr", null, h("td", { colspan: 7, class: "o-empty" }, o.empty || "nada aqui com esses filtros"))));
       wrap.append(h("div", { class: "o-scrollx" }, table));
       if (pages > 1 || o.showCount) wrap.append(h("div", { class: "o-pager" },
-        h("span", { class: "o-dim" }, K.int(sorted.length) + " lançamentos · página " + (st.page + 1) + " de " + pages),
+        h("span", { class: "o-dim" }, K.pl(sorted.length, "lançamento") + " · página " + (st.page + 1) + " de " + pages),
         P.btn("← anterior", () => { st.page = Math.max(0, st.page - 1); draw(); }, "ghost sm", { disabled: st.page === 0 }),
         P.btn("próxima →", () => { st.page = Math.min(pages - 1, st.page + 1); draw(); }, "ghost sm", { disabled: st.page >= pages - 1 })));
       if (o.select && st.sel.size) wrap.append(P.bulkBar(ctx, st.sel, draw));
@@ -141,28 +167,37 @@
     return wrap;
   };
 
-  P.megaOptions = () => Object.keys({ alimentacao: 1, compra_loja: 1, compra_online: 1, moradia: 1, utilidades: 1, transporte: 1, saude: 1, assinatura: 1, pessoas: 1, emprestimo: 1, doacao: 1, saque: 1, taxas: 1, renda: 1, internal: 1, outros: 1 });
-  P.megaDatalist = (id) => h("datalist", { id }, P.megaOptions().map((m) => h("option", { value: m }, K.megaLabel(m))));
+  P.txHead = (o) => {
+    const st = o.state;
+    const th = (label, key, cls) => h("th", { class: [cls, key === "valor" ? "o-r" : null].filter(Boolean).join(" ") || null }, key ? h("button", { type: "button", class: "o-sort" + (st.sort === key ? " on" : ""), on: { click: () => { st.dir = st.sort === key && st.dir === "desc" ? "asc" : "desc"; st.sort = key; st.page = 0; o.onSort(); } } }, label, st.sort === key ? (st.dir === "desc" ? " ↓" : " ↑") : "") : label);
+    const selAll = o.select ? h("input", { type: "checkbox", "aria-label": "marcar a página", checked: o.rows.length > 0 && o.rows.every((r) => st.sel.has(r.id)), on: { change: (e) => { o.rows.forEach((r) => (e.target.checked ? st.sel.add(r.id) : st.sel.delete(r.id))); o.onSel(); } } }) : null;
+    return h("thead", null, h("tr", null, o.select ? h("th", { class: "o-cb" }, selAll) : null, th("data", "data"), th("conta", null, "o-acc"), th("descrição", "desc"), th("categoria", "cat"), th("valor", "valor"), o.noSrc ? null : th("origem", null, "o-src")));
+  };
+
+  const BASE_MEGAS = ["alimentacao", "compra_loja", "compra_online", "moradia", "utilidades", "transporte", "saude", "assinatura", "pessoas", "emprestimo", "doacao", "saque", "taxas", "renda", "pix_out", "transferencia", "outros", "internal"];
+  P.megaOptions = () => BASE_MEGAS.concat([...new Set((K.TX || []).map((t) => t.m).filter((m) => m && !BASE_MEGAS.includes(m)))].sort());
 
   P.bulkBar = (ctx, sel, done) => {
     const id = "bk" + Math.random().toString(36).slice(2, 7);
-    const mega = h("select", { id: id + "m", "aria-label": "grupo" }, h("option", { value: "" }, "grupo…"), P.megaOptions().map((m) => h("option", { value: m }, K.megaLabel(m))));
-    const cat = h("input", { id: id + "c", placeholder: "categoria (pra quê)", "aria-label": "categoria" });
+    const mega = h("select", { id: id + "m", "aria-label": "grupo" }, h("option", { value: "" }, "grupo…"), P.megaOptions().filter((m) => m !== "internal").map((m) => h("option", { value: m }, K.megaLabel(m))));
+    const cat = h("input", { id: id + "c", placeholder: "categoria", "aria-label": "categoria" });
     const inter = h("input", { type: "checkbox", id: id + "i" });
     return h("div", { class: "o-bulk" },
-      h("b", null, sel.size + " selecionada(s)"), mega, cat, h("label", { class: "o-inline" }, inter, " entre contas suas (interno)"),
-      P.btn("aplicar a todas", async () => {
-        if (!mega.value && !cat.value && !inter.checked) { P.toast(ctx, "escolha um grupo, uma categoria ou marque interno", "warn"); return; }
-        const n = sel.size;
-        const r = await K.categorize([...sel], { mode: "once", mega: mega.value || null, category: cat.value || null, is_internal: inter.checked });
-        if (!r.ok) { P.toast(ctx, r.why, "err"); return; }
-        P.toast(ctx, n + " transações categorizadas"); sel.clear(); done && done();
+      h("b", null, K.pl(sel.size, "selecionado")), mega, cat, h("label", { class: "o-inline" }, inter, " entre suas contas"),
+      P.btn("aplicar aos selecionados", async () => {
+        if (!mega.value && !cat.value && !inter.checked) { P.toast(ctx, "escolha um grupo, uma categoria ou marque 'entre suas contas'", "warn"); return; }
+        const ids = [...sel];
+        if (!ids.length) return;
+        sel.clear();
+        const r = await K.categorize(ids, { mode: "once", mega: mega.value || null, category: cat.value ? K.catFromLabel(cat.value) : null, is_internal: inter.checked });
+        if (!r.ok) { ids.forEach((x) => sel.add(x)); P.toast(ctx, r.why, "err"); done && done(); return; }
+        P.toast(ctx, K.pl(ids.length, "lançamento categorizado", "lançamentos categorizados"));
       }, "", { disabled: K.S.lock, title: K.S.lock ? "somente leitura" : null }),
       P.btn("limpar seleção", () => { sel.clear(); done && done(); }, "ghost"));
   };
 
   P.drawer = (ctx) => {
-    const panel = h("div", { class: "o-drawer-panel", role: "dialog", "aria-label": "transação" });
+    const panel = h("div", { class: "o-drawer-panel", role: "dialog", "aria-label": "lançamento" });
     const shade = h("div", { class: "o-drawer", on: { click: (e) => { if (e.target === shade) close(); } } }, panel);
     let cur = null;
     const close = () => { shade.classList.remove("open"); cur = null; };
@@ -171,51 +206,70 @@
       const t = cur; panel.textContent = "";
       const rule = t.rule != null ? K.S.rules.find((r) => r.id === t.rule) : null;
       const ov = K.S.overrides.get(t.id);
-      const f = { mode: "once", mega: t.m === "internal" ? "" : t.m, category: t.c, internal: t.m === "internal", pattern_type: "contains", pattern: suggestPattern(t.ds), priority: 50, note: K.S.notes.get(t.id) || "", account_type: t.at, sign: K.txSign(t.at, t.a) };
+      const cat0 = K.catName(t.c);
+      const f = { mode: "once", mega: t.m || "outros", category: cat0, internal: t.m === "internal", pattern_type: "contains", pattern: suggestPattern(t.ds), priority: 50, note: K.S.notes.get(t.id) || "", account_type: t.at, sign: K.txSign(t.at, t.a) };
+      const catId = () => K.catFromLabel(f.category, t.c);
       const prev = h("div", { class: "o-preview" });
       const upd = () => {
         prev.textContent = "";
         if (f.mode !== "rule") return;
-        const p = K.previewRule({ ...f, mega: f.mega, is_internal: f.internal });
-        prev.append(h("div", null, h("b", null, p.n + " lançamentos combinam"), " · ", p.changes + " mudam de categoria"),
-          p.conflicts.length ? h("div", { class: "o-warnline" }, "regras mais fortes vencem em ", p.conflicts.map((c) => "#" + c.rule.id + " (" + c.n + ")").join(", "), ": baixe a prioridade (número menor) pra essa regra ganhar") : null,
+        const p = K.previewRule({ ...f, category: catId(), mega: f.internal ? "internal" : f.mega, is_internal: f.internal });
+        prev.append(h("div", null, h("b", null, K.pl(p.n, "lançamento combina", "lançamentos combinam")), " · ", K.pl(p.changes, "muda de categoria", "mudam de categoria")),
+          p.conflicts.length ? h("div", { class: "o-warnline" }, P.conflictText(p.conflicts)) : null,
           h("div", { class: "o-mini" }, p.txs.slice(0, 5).map((x) => h("div", null, K.dShort(x.d) + " · " + x.ds + " · " + K.money(x.at === "BANK" ? x.a : -x.a)))));
       };
-      const inp = (key, attrs) => { const el = h(attrs && attrs.tag || "input", Object.assign({ value: f[key] == null ? "" : f[key], on: { input: (e) => { f[key] = e.target.type === "number" ? +e.target.value : e.target.value; upd(); } } }, attrs || {})); return el; };
+      const inp = (key, attrs) => h(attrs && attrs.tag || "input", Object.assign({ value: f[key] == null ? "" : f[key], on: { input: (e) => { f[key] = e.target.type === "number" ? +e.target.value : e.target.value; upd(); } } }, attrs || {}));
       const dl = "dl" + Math.random().toString(36).slice(2, 7);
       const modeR = (v, label) => h("label", { class: "o-radio" }, h("input", { type: "radio", name: dl + "mode", checked: f.mode === v, on: { change: () => { f.mode = v; ruleBox.hidden = v !== "rule"; upd(); save.textContent = v === "rule" ? "criar regra e aplicar" : "salvar"; } } }), label);
       const ruleBox = h("div", { class: "o-rulebox", hidden: true },
-        h("label", null, "tipo", h("select", { on: { change: (e) => { f.pattern_type = e.target.value; upd(); } } }, ["contains", "startswith", "exact", "regex"].map((x) => h("option", { value: x }, { contains: "contém", startswith: "começa com", exact: "igual a", regex: "regex" }[x])))),
+        h("label", null, "tipo", h("select", { on: { change: (e) => { f.pattern_type = e.target.value; upd(); } } }, ["contains", "startswith", "exact", "regex"].map((x) => h("option", { value: x }, PT_TYPE[x])))),
         h("label", { class: "grow" }, "texto", inp("pattern")),
-        h("label", null, "prioridade", inp("priority", { type: "number", min: 1, max: 999 })),
+        h("label", null, "ordem (menor decide primeiro)", inp("priority", { type: "number", min: 1, max: 999 })),
         h("label", null, "vale pra", h("select", { on: { change: (e) => { f.account_type = e.target.value || null; upd(); } } }, h("option", { value: t.at, selected: true }, t.at === "BANK" ? "só conta" : "só cartão"), h("option", { value: "" }, "conta e cartão"))),
+        h("label", null, "sentido", h("select", { on: { change: (e) => { f.sign = e.target.value || null; upd(); } } }, h("option", { value: f.sign, selected: true }, f.sign === "debit" ? "só saída" : "só entrada"), h("option", { value: "" }, "entrada e saída"))),
         prev);
+      const catList = h("datalist", { id: dl + "c" });
+      const fillCats = () => { catList.textContent = ""; [...new Set(K.TX.filter((x) => x.m === f.mega).map((x) => K.catName(x.c)).filter(Boolean))].sort().forEach((c) => catList.append(h("option", { value: c }))); };
+      const catIn = inp("category", { placeholder: "ex.: mercado, aluguel, presente…", list: dl + "c" });
+      const opts = P.megaOptions();
+      if (f.mega && !opts.includes(f.mega)) opts.unshift(f.mega);
+      const icb = h("input", { type: "checkbox", checked: f.internal, on: { change: (e) => { f.internal = e.target.checked; if (f.internal) f.mega = "internal"; else if (f.mega === "internal") f.mega = ""; gsel.value = f.mega; fillCats(); upd(); } } });
+      const gsel = h("select", { on: { change: (e) => { const was = f.mega; f.mega = e.target.value; f.internal = f.mega === "internal"; icb.checked = f.internal; if (K.DARK.includes(was) && f.category === cat0) { f.category = ""; catIn.value = ""; } fillCats(); upd(); } } },
+        h("option", { value: "", disabled: true, selected: !f.mega }, "escolha um grupo…"),
+        opts.map((m) => h("option", { value: m, selected: f.mega === m }, K.megaLabel(m))));
+      fillCats();
       const save = P.btn("salvar", async () => {
-        const body = { mode: f.mode, mega: f.internal ? "internal" : f.mega || null, category: f.category || null, is_internal: f.internal, note: f.note || null, pattern_type: f.pattern_type, pattern: f.pattern, priority: f.priority, account_type: f.account_type };
+        if (!f.internal && (!f.mega || f.mega === "internal")) { P.toast(ctx, "escolha um grupo pra esse lançamento", "warn"); gsel.focus(); return; }
+        const category = catId();
+        if (f.mode === "rule" && !category) { P.toast(ctx, "escreva a categoria da regra", "warn"); catIn.focus(); return; }
+        const body = { mode: f.mode, mega: f.internal ? "internal" : f.mega, category: category || null, is_internal: f.internal, note: f.note || null, pattern_type: f.pattern_type, pattern: f.pattern, priority: f.priority, account_type: f.account_type || null, sign: f.sign || null };
         save.disabled = true;
         const r = await K.categorize([t.id], body);
         save.disabled = false;
         if (!r.ok) { P.toast(ctx, r.why, "err"); return; }
         close();
-        P.toast(ctx, f.mode === "rule" ? "regra #" + r.rule_id + " criada · " + r.changed + " lançamentos mudaram" : "salvo");
+        P.toast(ctx, f.mode === "rule" ? "regra #" + r.rule_id + " criada · " + K.pl(r.changed, "lançamento mudou", "lançamentos mudaram") : "salvo");
       }, "", { disabled: K.S.lock, title: K.S.lock ? "somente leitura" : null });
       const docName = t.doc != null && K.DOCS[t.doc] ? K.DOCS[t.doc] : null;
+      const fx = K.fxText(t.fx, true);
+      const notSalary = t.flowP === "salario_conta_sua" ? P.btn("não era salário", async () => { const r = await K.categorize([t.id], { mode: "once", mega: "internal", category: "transferencia_propria", is_internal: true }); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, "não conta mais como salário"); } }, "ghost sm", { disabled: K.S.lock }) : null;
+      const where = (m, c) => K.megaLabel(m) + (K.catName(c) && K.catLabel(m, c) !== K.megaLabel(m) ? " / " + K.catLabel(m, c) : "");
       panel.append(
         h("header", { class: "o-drawer-h" }, h("div", null, h("div", { class: "o-eyebrow" }, t.at === "BANK" ? "conta corrente" : "cartão", " · ", K.dLabel(t.d)), h("h3", null, t.ds)), h("button", { type: "button", class: "o-iconbtn", "aria-label": "fechar", on: { click: close } }, P.icon("x"))),
         h("div", { class: "o-drawer-b" },
           h("div", { class: "o-bigv o-num " + (t.a > 0 === (t.at === "BANK") ? "pos" : "neg") }, K.money(t.at === "BANK" ? t.a : -t.a)),
-          t.fx ? h("div", { class: "o-kv" }, h("span", null, "câmbio"), h("span", { class: "o-num" }, t.fx[0] + " " + t.fx[1] + " @ " + t.fx[2])) : null,
+          fx ? h("div", { class: "o-kv" }, h("span", null, "câmbio"), h("span", { class: "o-num" }, fx)) : null,
           docName ? h("div", { class: "o-kv" }, h("span", null, "veio de"), h("button", { type: "button", class: "o-link", on: { click: () => { close(); ctx.openDoc && ctx.openDoc(docName.i); } } }, docName.fn)) : null,
-          h("div", { class: "o-kv" }, h("span", null, "conta como"), h("span", null, K.FLOWS[t.flowP] ? K.FLOWS[t.flowP].label : t.flow, K.FLOWS[t.flowP] && K.FLOWS[t.flowP].q ? h("div", { class: "o-q" }, K.FLOWS[t.flowP].q) : null)),
+          h("div", { class: "o-kv" }, h("span", null, "conta como"), h("span", { class: "o-row" }, h("span", null, P.countsAs(t)), notSalary)),
           h("section", { class: "o-why" }, h("h4", null, "por que está nesta categoria"),
-            ov ? h("div", null, P.chip("à mão", "warn"), " ", K.megaLabel(t.m) + " / " + K.catLabel(t.m, t.c), " ", P.btn("desfazer o manual", async () => { const r = await K.categorize([t.id], { mode: "clear" }); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, "voltou pra regra"); } }, "ghost sm", { disabled: K.S.lock })) :
-              rule ? h("div", null, "regra ", h("b", null, "#" + rule.id), ": texto ", h("code", null, ({ contains: "contém", startswith: "começa com", exact: "igual a", regex: "regex" })[rule.pattern_type] + " “" + rule.pattern + "”"), rule.account_type ? " · " + (rule.account_type === "BANK" ? "conta" : "cartão") : "", rule.sign ? " · " + (rule.sign === "debit" ? "saída" : "entrada") : "", " → ", K.megaLabel(rule.mega) + " / " + K.catLabel(rule.mega, rule.category), " ", ctx.openRule ? P.btn("abrir regra", () => { close(); ctx.openRule(rule.id); }, "ghost sm") : null) :
-                h("div", { class: "o-dim" }, "nenhuma regra combina; veio do classificador de fábrica (" + K.megaLabel(t.m) + " / " + K.catLabel(t.m, t.c) + ")")),
+            ov ? h("div", null, P.chip("à mão", "warn"), " ", where(t.m, t.c), " ", P.btn("desfazer o manual", async () => { const r = await K.categorize([t.id], { mode: "clear" }); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, "voltou pra regra"); } }, "ghost sm", { disabled: K.S.lock })) :
+              rule ? h("div", null, "regra #" + rule.id + ": " + P.ruleText(rule) + " → " + where(rule.mega, rule.category), " ", ctx.openRule ? P.btn("abrir regra", () => { close(); ctx.openRule(rule.id); }, "ghost sm") : null) :
+                h("div", { class: "o-dim" }, "sem regra: classificado automaticamente como " + where(t.m, t.c))),
           h("section", { class: "o-edit" }, h("h4", null, "pra que foi esse dinheiro"),
             h("div", { class: "o-row" },
-              h("label", null, "grupo", h("select", { on: { change: (e) => { f.mega = e.target.value; upd(); } } }, P.megaOptions().filter((m) => m !== "internal").map((m) => h("option", { value: m, selected: f.mega === m }, K.megaLabel(m))))),
-              h("label", { class: "grow" }, "categoria", inp("category", { placeholder: "ex.: mercado, aluguel, presente…" }))),
-            h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: f.internal, on: { change: (e) => { f.internal = e.target.checked; upd(); } } }), " é dinheiro meu indo pra outra conta minha (não é gasto)"),
+              h("label", null, "grupo", gsel),
+              h("label", { class: "grow" }, "categoria", catIn, catList)),
+            h("label", { class: "o-inline" }, icb, " é dinheiro meu entre minhas contas (não é gasto nem renda)"),
             h("div", { class: "o-row" }, modeR("once", "só esta"), modeR("rule", "esta e todas parecidas (regra)")),
             ruleBox,
             h("label", null, "nota", inp("note", { tag: "textarea", rows: 2, placeholder: "opcional" })),
@@ -249,58 +303,58 @@
       if (st.q) list = list.filter((r) => r.pattern.includes(K.norm(st.q)) || K.norm(K.catLabel(r.mega, r.category)).includes(K.norm(st.q)));
       if (st.show === "problemas") list = list.filter((r) => dupIds.has(r.id) || stats.shadowed.has(r.id) || (r.enabled && !stats.matches.get(r.id)));
       const prev = h("div", { class: "o-preview" });
-      const upd = () => { prev.textContent = ""; if (!form.pattern) return; const p = K.previewRule({ ...form, account_type: form.account_type || null, sign: form.sign || null }); prev.append(h("b", null, p.n + " combinam"), " · " + p.changes + " mudam", p.conflicts.length ? h("span", { class: "o-warnline" }, " · perde pra " + p.conflicts.map((c) => "#" + c.rule.id).join(", ")) : null); };
+      const upd = () => { prev.textContent = ""; if (!form.pattern) return; const p = K.previewRule({ ...form, category: K.catFromLabel(form.category), is_internal: form.is_internal || form.mega === "internal", account_type: form.account_type || null, sign: form.sign || null }); prev.append(h("b", null, K.pl(p.n, "lançamento combina", "lançamentos combinam")), " · " + K.pl(p.changes, "muda", "mudam"), p.conflicts.length ? h("div", { class: "o-warnline" }, P.conflictText(p.conflicts)) : null); };
       const fi = (k, attrs) => h(attrs && attrs.tag || "input", Object.assign({ value: form[k], on: { input: (e) => { form[k] = e.target.type === "number" ? +e.target.value : e.target.type === "checkbox" ? e.target.checked : e.target.value; upd(); }, change: (e) => { form[k] = e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" ? +e.target.value : e.target.value; upd(); } } }, attrs || {}));
       const sel = (k, opts) => h("select", { on: { change: (e) => { form[k] = e.target.value; upd(); } } }, opts.map(([v, l]) => h("option", { value: v, selected: form[k] === v }, l)));
       wrap.append(
         h("details", { class: "o-newrule", open: o.openNew || null }, h("summary", null, "nova regra"),
           h("div", { class: "o-grid-form" },
-            h("label", null, "tipo", sel("pattern_type", [["contains", "contém"], ["startswith", "começa com"], ["exact", "igual a"], ["regex", "regex"]])),
+            h("label", null, "tipo", sel("pattern_type", [["contains", PT_TYPE.contains], ["startswith", PT_TYPE.startswith], ["exact", PT_TYPE.exact], ["regex", PT_TYPE.regex]])),
             h("label", { class: "span2" }, "texto da descrição", fi("pattern", { placeholder: "ex.: padaria" })),
             h("label", null, "grupo", sel("mega", P.megaOptions().map((m) => [m, K.megaLabel(m)]))),
             h("label", null, "categoria", fi("category", { placeholder: "ex.: padaria" })),
             h("label", null, "vale pra", sel("account_type", [["", "conta e cartão"], ["BANK", "só conta"], ["CREDIT", "só cartão"]])),
             h("label", null, "sentido", sel("sign", [["", "entrada e saída"], ["debit", "só saída"], ["credit", "só entrada"]])),
-            h("label", null, "prioridade (menor ganha)", fi("priority", { type: "number", min: 0, max: 999 })),
-            h("label", { class: "o-inline span2" }, fi("is_internal", { type: "checkbox", checked: form.is_internal }), " entre contas suas (não é gasto)"),
+            h("label", null, "ordem (número menor decide primeiro: 10 vence 50)", fi("priority", { type: "number", min: 0, max: 999 })),
+            h("label", { class: "o-inline span2" }, fi("is_internal", { type: "checkbox", checked: form.is_internal }), " entre suas contas (não é gasto nem renda)"),
             prev,
-            P.btn("criar regra", async () => { if (!form.pattern) { P.toast(ctx, "escreva o texto que a descrição tem que ter", "warn"); return; } const r = await K.categorize([], { ...form, mode: "rule", account_type: form.account_type || null, sign: form.sign || null }); if (!r.ok) P.toast(ctx, r.why, "err"); else P.toast(ctx, "regra #" + r.id + " · " + r.changed + " mudaram"); }, "", { disabled: K.S.lock }))),
+            P.btn("criar regra", async () => { if (!form.pattern) { P.toast(ctx, "escreva o texto que a descrição tem que ter", "warn"); return; } if (!form.category) { P.toast(ctx, "escreva a categoria", "warn"); return; } const r = await K.categorize([], { ...form, category: K.catFromLabel(form.category), is_internal: form.is_internal || form.mega === "internal", mode: "rule", account_type: form.account_type || null, sign: form.sign || null }); if (!r.ok) P.toast(ctx, r.why, "err"); else P.toast(ctx, "regra #" + r.id + " · " + K.pl(r.changed, "lançamento mudou", "lançamentos mudaram")); }, "", { disabled: K.S.lock }))),
         h("div", { class: "o-toolbar" },
           h("input", { type: "search", placeholder: "procurar regra…", value: st.q, "aria-label": "procurar regra", on: { input: (e) => { st.q = e.target.value; clearTimeout(st.t); st.t = setTimeout(() => { draw(); const i = wrap.querySelector("input[type=search]"); i && (i.focus(), i.setSelectionRange(i.value.length, i.value.length)); }, 200); } } }),
           h("select", { "aria-label": "grupo", on: { change: (e) => { st.mega = e.target.value; draw(); } } }, h("option", { value: "" }, "todos os grupos"), megas.map((m) => h("option", { value: m, selected: st.mega === m }, K.megaLabel(m) + " (" + K.S.rules.filter((r) => r.mega === m).length + ")"))),
           h("select", { "aria-label": "mostrar", on: { change: (e) => { st.show = e.target.value; draw(); } } }, h("option", { value: "todas" }, "todas"), h("option", { value: "problemas", selected: st.show === "problemas" }, "só as com problema")),
-          P.btn("recategorizar tudo", async () => { const r = await K.recategorizeAll(); r.ok ? P.toast(ctx, K.int(r.n) + " reclassificadas · " + r.changed + " mudaram · " + r.skipped + " manuais preservadas") : P.toast(ctx, r.why, "err"); }, "ghost", { disabled: K.S.lock })),
-        h("div", { class: "o-dim o-small" }, list.length + " regras · ", stats.dups.length + " duplicada(s) · ", stats.shadowed.size + " nunca vencem (sempre perdem pra outra) · menor prioridade ganha"),
+          P.btn("reaplicar as regras em tudo (o que você categorizou à mão fica)", async () => { const r = await K.recategorizeAll(); r.ok ? P.toast(ctx, K.pl(r.changed, "lançamento mudou", "lançamentos mudaram") + " · " + K.pl(r.skipped, "categorizado à mão ficou como estava", "categorizados à mão ficaram como estavam")) : P.toast(ctx, r.why, "err"); }, "ghost", { disabled: K.S.lock })),
+        h("div", { class: "o-dim o-small" }, K.pl(list.length, "regra") + " · " + K.pl(stats.dups.length, "duplicada") + " · " + K.pl(stats.shadowed.size, "nunca decide nada", "nunca decidem nada") + " (outra regra decide antes) · ordem: número menor decide primeiro (10 vence 50)"),
         h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense" },
-          h("thead", null, h("tr", null, h("th", { class: "o-r" }, "prio"), h("th", null, "quando a descrição…"), h("th", null, "vale pra"), h("th", null, "vira"), h("th", { class: "o-r" }, "usa"), h("th", null, ""), h("th", null, ""))),
+          h("thead", null, h("tr", null, h("th", { class: "o-r" }, "ordem"), h("th", null, "quando a descrição…"), h("th", null, "vale pra"), h("th", null, "vira"), h("th", { class: "o-r" }, "lançamentos"), h("th", null, ""), h("th", null, ""))),
           h("tbody", null, list.map((r) => {
             const n = stats.matches.get(r.id) || 0;
             const flags = [];
             if (dupIds.has(r.id)) flags.push(P.chip("duplicada", "warn"));
-            if (stats.shadowed.has(r.id)) flags.push(P.chip("nunca vence (" + stats.shadowed.get(r.id) + ")", "warn", "outra regra de prioridade menor ganha sempre"));
+            if (stats.shadowed.has(r.id)) flags.push(P.chip("nunca decide (" + K.int(stats.shadowed.get(r.id)) + ")", "warn", "combina com " + K.pl(stats.shadowed.get(r.id), "lançamento") + ", mas outra regra com número de ordem menor decide antes"));
             if (!r.enabled) flags.push(P.chip("desligada", "ghost"));
             if (r.fresh) flags.push(P.chip("nova", "acc"));
             const editing = st.edit === r.id;
             const tr = h("tr", { class: r.enabled ? "" : "off" },
               h("td", { class: "o-r o-num" }, r.priority),
-              h("td", null, h("span", { class: "o-dim" }, { contains: "contém ", startswith: "começa com ", exact: "é ", regex: "regex " }[r.pattern_type]), h("code", null, r.pattern)),
+              h("td", null, h("span", { class: "o-dim" }, (PT_TYPE[r.pattern_type] || "contém") + " "), h("code", null, r.pattern)),
               h("td", { class: "o-dim" }, [r.account_type === "BANK" ? "conta" : r.account_type === "CREDIT" ? "cartão" : "tudo", r.sign === "debit" ? "saída" : r.sign === "credit" ? "entrada" : null].filter(Boolean).join(" · ")),
-              h("td", null, r.is_internal ? P.chip("interno", "ghost") : null, " ", K.megaLabel(r.mega), " / ", K.catLabel(r.mega, r.category)),
+              h("td", null, K.megaLabel(r.mega), K.catName(r.category) && K.catLabel(r.mega, r.category) !== K.megaLabel(r.mega) ? " / " + K.catLabel(r.mega, r.category) : ""),
               h("td", { class: "o-r" }, n ? h("button", { type: "button", class: "o-link", on: { click: () => ctx.showTx && ctx.showTx({ rule: r.id }) } }, K.int(n)) : h("span", { class: "o-dim" }, "0")),
               h("td", null, flags),
               h("td", { class: "o-rowact" },
                 P.btn("editar", () => { st.edit = editing ? null : r.id; draw(); }, "ghost sm", { disabled: K.S.lock }),
-                P.btn(r.enabled ? "desligar" : "ligar", async () => { const x = await K.ruleOp("toggle", r.id); x.ok ? P.toast(ctx, x.changed + " mudaram") : P.toast(ctx, x.why, "err"); }, "ghost sm", { disabled: K.S.lock }),
-                st.confirm === r.id ? h("span", { class: "o-confirm" }, "apagar #" + r.id + "? ", P.btn("sim, apagar", async () => { st.confirm = null; const x = await K.ruleOp("delete", r.id); x.ok ? P.toast(ctx, "apagada · " + x.changed + " mudaram") : P.toast(ctx, x.why, "err"); }, "danger sm"), P.btn("não", () => { st.confirm = null; draw(); }, "ghost sm")) :
+                P.btn(r.enabled ? "desligar" : "ligar", async () => { const x = await K.ruleOp("toggle", r.id); x.ok ? P.toast(ctx, K.pl(x.changed, "lançamento mudou", "lançamentos mudaram")) : P.toast(ctx, x.why, "err"); }, "ghost sm", { disabled: K.S.lock }),
+                st.confirm === r.id ? h("span", { class: "o-confirm" }, "apagar #" + r.id + "? ", P.btn("sim, apagar", async () => { st.confirm = null; const x = await K.ruleOp("delete", r.id); x.ok ? P.toast(ctx, "apagada · " + K.pl(x.changed, "lançamento mudou", "lançamentos mudaram")) : P.toast(ctx, x.why, "err"); }, "danger sm"), P.btn("não", () => { st.confirm = null; draw(); }, "ghost sm")) :
                   P.btn("apagar", () => { st.confirm = r.id; draw(); }, "ghost sm danger-t", { disabled: K.S.lock })));
             if (!editing) return tr;
             const ef = { pattern: r.pattern, priority: r.priority, mega: r.mega, category: r.category };
             const er = h("tr", { class: "o-editrow" }, h("td", { colspan: 7 }, h("div", { class: "o-row" },
               h("label", { class: "grow" }, "texto", h("input", { value: ef.pattern, on: { input: (e) => (ef.pattern = e.target.value) } })),
-              h("label", null, "prioridade", h("input", { type: "number", value: ef.priority, on: { input: (e) => (ef.priority = +e.target.value) } })),
+              h("label", null, "ordem", h("input", { type: "number", value: ef.priority, on: { input: (e) => (ef.priority = +e.target.value) } })),
               h("label", null, "grupo", h("select", { on: { change: (e) => (ef.mega = e.target.value) } }, P.megaOptions().map((m) => h("option", { value: m, selected: m === ef.mega }, K.megaLabel(m))))),
               h("label", null, "categoria", h("input", { value: ef.category, on: { input: (e) => (ef.category = e.target.value) } })),
-              P.btn("salvar regra", async () => { const x = await K.ruleOp("edit", r.id, ef); if (x.ok) { st.edit = null; P.toast(ctx, "regra #" + r.id + " salva · " + x.changed + " mudaram"); } else P.toast(ctx, x.why, "err"); }, ""))));
+              P.btn("salvar regra", async () => { const x = await K.ruleOp("edit", r.id, ef); if (x.ok) { st.edit = null; P.toast(ctx, "regra #" + r.id + " salva · " + K.pl(x.changed, "lançamento mudou", "lançamentos mudaram")); } else P.toast(ctx, x.why, "err"); }, ""))));
             return [tr, er];
           })))),
         P.lockNote());
@@ -324,9 +378,8 @@
       if (st.status === "ok") all = all.filter((x) => x.r.ok);
       wrap.append(
         h("div", { class: "o-kpis tight" },
-          P.kpi({ label: "documentos importados", value: K.int(K.DOCS.length), sub: K.DOCS.filter((d) => d.t === "extrato").length + " extratos · " + K.DOCS.filter((d) => d.t === "fatura").length + " faturas" }),
-          P.kpi({ label: "não conferem com o PDF", value: K.int(nBad), tone: nBad ? "warn" : "pos", sub: nBad ? "a soma das linhas difere do total impresso" : "tudo confere" }),
-          P.kpi({ label: "avisos do importador", value: "0", sub: "a tabela de avisos está vazia: esse zero não verifica nada" })),
+          P.kpi({ label: "documentos importados", value: K.int(K.DOCS.length), sub: K.pl(K.DOCS.filter((d) => d.t === "extrato").length, "extrato") + " · " + K.pl(K.DOCS.filter((d) => d.t === "fatura").length, "fatura") }),
+          P.kpi({ label: "não conferem com o PDF", value: K.int(nBad), tone: nBad ? "warn" : "pos", sub: nBad ? "a soma das linhas difere do total impresso" : "tudo confere" })),
         h("div", { class: "o-toolbar" },
           h("select", { "aria-label": "tipo", on: { change: (e) => { st.type = e.target.value; draw(); } } }, [["", "extratos e faturas"], ["extrato", "só extratos"], ["fatura", "só faturas"]].map(([v, l]) => h("option", { value: v, selected: st.type === v }, l))),
           h("select", { "aria-label": "status", on: { change: (e) => { st.status = e.target.value; draw(); } } }, [["", "todos"], ["bad", "só os que não conferem"], ["ok", "só os que conferem"]].map(([v, l]) => h("option", { value: v, selected: st.status === v }, l)))),
@@ -336,7 +389,7 @@
             h("td", null, d.t === "extrato" ? "extrato" : "fatura " + (d.s.card_last4 || "")),
             h("td", { class: "o-num" }, d.t === "extrato" ? K.mLabel(d.y + "-" + String(d.mo).padStart(2, "0")) : "fecha " + K.dLabel(d.s.posting_date || d.y + "-" + String(d.mo).padStart(2, "0") + "-14")),
             h("td", { class: "o-r o-num" }, d.t === "extrato" ? K.moneyK(+d.s.opening_balance) + " → " + K.moneyK(+d.s.closing_balance) : K.money(+d.s.total)),
-            h("td", null, r.ok ? P.chip("confere", "ok") : P.chip(r.bad.length + " linha(s) não", "warn")),
+            h("td", null, r.ok ? P.chip("confere", "ok") : P.chip(K.pl(r.bad.length, "soma não bate", "somas não batem"), "warn")),
             h("td", { class: "o-dim o-small" }, d.fn))))))
       );
     };
@@ -351,7 +404,7 @@
     const s = d.s;
     const kv = d.t === "extrato" ? [
       ["período", K.mLong(d.y + "-" + String(d.mo).padStart(2, "0"))], ["saldo inicial (" + K.dLabel(s.opening_date) + ")", K.money(+s.opening_balance)], ["saldo final (" + K.dLabel(s.closing_date) + ")", K.money(+s.closing_balance)],
-      ["entradas impressas", K.money(+s.entradas_total)], ["saídas impressas", K.money(+s.saidas_total)], ["vai-e-vem do CDB", K.money(+s.sweep_debit_total) + " / " + K.money(+s.sweep_credit_total)], ["lançamentos", s.n_transactions],
+      ["entradas impressas", K.money(+s.entradas_total)], ["saídas impressas", K.money(+s.saidas_total)], ["foi pro CDB (automático)", K.money(+s.sweep_debit_total)], ["voltou do CDB (automático)", K.money(+s.sweep_credit_total)], ["lançamentos", s.n_transactions],
     ] : [
       ["cartão", (s.card_brand || "") + " " + (s.card_last4 || "")], ["fechamento", K.dLabel(s.posting_date)], ["vencimento", K.dLabel(s.due_date)], ["fatura anterior", K.money(+s.previous_total)], ["pagamento", K.money(+s.payment_amount)],
       ["lançamentos atuais", K.money(+s.current_charges)], ["total desta fatura", K.money(+s.total)], ["IOF", K.money(+s.iof_repasse)], ["limite total / disponível", K.money(+s.limit_total) + " / " + K.money(+s.limit_available)], ["próximo fechamento (estimado)", s.next_close_estimated ? K.dLabel(s.next_close_estimated) : "—"],
@@ -360,17 +413,17 @@
     return h("div", { class: "o-docdetail" },
       o && o.back ? P.btn(h("span", null, P.icon("back"), " documentos"), o.back, "ghost sm") : null,
       h("h2", { class: "o-h2" }, d.t === "extrato" ? "extrato de " + K.mLong(d.y + "-" + String(d.mo).padStart(2, "0")) : "fatura que fechou em " + K.dLabel(s.posting_date), " ", r.ok ? P.chip("confere com o PDF", "ok") : P.chip("não confere", "warn")),
-      h("div", { class: "o-dim o-small" }, d.fn, " · parser ", d.pv),
+      h("div", { class: "o-dim o-small" }, d.fn),
       h("div", { class: "o-two" },
         h("section", { class: "o-panel" }, h("h4", null, "o que o PDF diz"), h("dl", { class: "o-dl" }, kv.map(([k, v]) => [h("dt", null, k), h("dd", { class: "o-num" }, v)]))),
-        h("section", { class: "o-panel" }, h("h4", null, "a soma das linhas bate?"),
+        h("section", { class: "o-panel" }, h("h4", null, "soma das linhas × o que o PDF imprime"),
           h("div", { class: "o-recon" }, r.rows.map((x) => h("div", { class: "o-reconrow " + (x.ok === false ? "bad" : "ok") },
             h("span", { class: "o-dot " + (x.ok === false ? "err" : "ok") }), h("span", { class: "grow" }, x.label, x.hint ? h("div", { class: "o-dim o-small" }, x.hint) : null),
             h("span", { class: "o-num" }, K.money(x.computed)), x.ok === false ? h("span", { class: "o-num o-dim" }, "PDF " + K.money(x.expected) + " · dif. " + K.money(x.diff)) : null))))),
-      h("h4", null, r.txs.length + " lançamentos deste documento"),
+      h("h4", null, K.pl(r.txs.length, "lançamento") + " deste documento"),
       h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense" },
-        h("thead", null, h("tr", null, h("th", null, "data"), h("th", null, "descrição"), h("th", null, "categoria"), h("th", { class: "o-r" }, "valor"), h("th", { class: "o-r" }, "saldo"), h("th", null, "marcas"))),
-        h("tbody", null, r.txs.map((t) => h("tr", { class: "o-click", on: { click: () => ctx.openTx(t.id) } }, h("td", { class: "o-num" }, K.dShort(t.d)), h("td", null, t.ds), h("td", { class: "o-dim" }, K.catLabel(t.m, t.c)), h("td", { class: "o-r" }, P.money(t.a)), h("td", { class: "o-r o-num o-dim" }, t.b != null ? K.money(t.b) : ""), h("td", null, marker(t))))))),
+        h("thead", null, h("tr", null, h("th", null, "data"), h("th", null, "descrição"), h("th", null, "categoria"), h("th", { class: "o-r" }, "valor"), h("th", { class: "o-r", title: "saldo da conta depois do lançamento. O CDB automático deixa a conta em R$ 1 (R$ 10 até jan/2024) e guarda o resto no CDB" }, "saldo"), h("th", null, "tipo"))),
+        h("tbody", null, r.txs.map((t) => h("tr", { class: "o-click", on: { click: () => ctx.openTx(t.id) } }, h("td", { class: "o-num" }, K.dShort(t.d)), h("td", null, t.ds), h("td", { class: "o-dim" }, P.txLabel(t).text), h("td", { class: "o-r" }, P.money(t.a)), h("td", { class: "o-r o-num o-dim" }, t.b != null ? K.money(t.b) : ""), h("td", null, marker(t))))))),
       (() => { const box = h("pre", { class: "o-rawtext" }, "carregando…"); return h("details", { class: "o-raw", on: { toggle: (e) => { if (!e.target.open || box.dataset.done) return; box.dataset.done = "1"; fetch("/api/documents/" + encodeURIComponent(d.id) + "/raw", { credentials: "same-origin" }).then((r) => r.json()).then((x) => { box.textContent = x.raw_text || "(vazio)"; }).catch(() => { box.textContent = "não consegui carregar o texto"; }); } } }, h("summary", null, "texto extraído do PDF"), box); })());
   };
 
@@ -381,12 +434,13 @@
     if (!cov.months.length) { wrap.append(h("div", { class: "o-empty" }, "nenhum extrato importado ainda")); return wrap; }
     const years = {};
     for (const c of cov.months) (years[c.month.slice(0, 4)] = years[c.month.slice(0, 4)] || []).push(c);
-    const cell = (ok, label) => h("span", { class: "o-cc " + (ok ? "ok" : "miss"), title: label + (ok ? " ✓" : " faltando") });
-    wrap.append(h("div", { class: "o-covlegend o-small o-dim" }, h("span", null, cell(true), " tem"), h("span", null, cell(false), " falta"), h("span", null, "cada mês: extrato · fatura que fecha no mês · fatura que fecha no mês seguinte")));
+    const cell = (ok, label) => h("span", { class: "o-cc " + (ok === "na" ? "na" : ok ? "ok" : "miss"), title: ok === "na" ? "sem fatura de cartão nesse período" : label + (ok ? ": tem" : ": falta") });
+    wrap.append(h("div", { class: "o-covlegend o-small o-dim" }, h("span", null, cell(true, "PDF"), " tem"), h("span", null, cell(false, "PDF"), " falta"), h("span", null, cell("na"), " sem cartão ainda"), h("span", null, "cada mês: extrato · fatura que fecha no mês · fatura que fecha no mês seguinte")));
     for (const y of Object.keys(years).sort().reverse()) {
       wrap.append(h("div", { class: "o-covy" }, h("div", { class: "o-covyl" }, y), h("div", { class: "o-covrow" }, years[y].map((c) => {
-        const has = (k) => !c.miss.some((x) => x.k === k);
-        return h("button", { type: "button", class: "o-covcell" + (c.complete ? " ok" : "") + (K.S.month === c.month ? " cur" : ""), title: K.mLong(c.month) + (c.complete ? ": completo" : ": " + K.covReason(c)), on: { click: () => o.onMonth ? o.onMonth(c.month) : null } },
+        const has = (k) => (c.card === "na" && k !== "extrato" ? "na" : !c.miss.some((x) => x.k === k));
+        const na = c.card === "na";
+        return h("button", { type: "button", class: "o-covcell" + (na ? " na" : c.complete ? " ok" : "") + (K.S.month === c.month ? " cur" : ""), title: K.mLong(c.month) + (na ? (has("extrato") ? ": extrato ok" : ": falta o extrato") + " · sem fatura de cartão nesse período" : c.complete ? ": completo" : ": " + K.covReason(c)), on: { click: () => o.onMonth ? o.onMonth(c.month) : null } },
           h("span", { class: "o-covm-l" }, K.mLabel(c.month).slice(0, 3)), h("span", { class: "o-covdots" }, cell(has("extrato"), "extrato"), cell(has("fatura_mes"), "fatura do mês"), cell(has("fatura_seguinte"), "fatura seguinte")));
       }))));
     }
@@ -406,7 +460,7 @@
           h("li", null, "extrato: site do Itaú → página inicial → box ", h("b", null, "documentos"), " (canto inferior direito) → ", h("b", null, "Extrato mensal consolidado"), " → mês fechado → PDF"),
           h("li", null, "fatura: app do Itaú → ", h("b", null, "Cartões → Acessar faturas"), " → fatura fechada (pela data de fechamento, ~dia 14) → PDF"),
           h("li", null, "salvar em ", h("code", null, "~/Documents/fin/")),
-          h("li", null, "rodar ", h("code", null, "bash ~/Projects/ofin/scripts/sync-import.sh"), " (idempotente; PDF repetido é ignorado, período com total diferente para com CONFLITO)"))));
+          h("li", null, "rodar ", h("code", null, "bash ~/Projects/ofin/scripts/sync-import.sh"), " (pode rodar de novo à vontade: PDF que já entrou é ignorado)"))));
   };
 
   P.bars = (ctx, months, o) => {
@@ -416,7 +470,7 @@
     const maxV = Math.max(1, ...data.map((d) => Math.max(d.inc, d.out + (o.stackInv ? d.inv : 0))));
     const bw = (W - pad.l - pad.r) / Math.max(1, data.length);
     const y = (v) => pad.t + (H - pad.t - pad.b) * (1 - v / maxV);
-    const svg = S("svg", { viewBox: `0 0 ${W} ${H}`, class: "o-chart", role: "img", "aria-label": "entrou e saiu por mês" });
+    const svg = S("svg", { viewBox: `0 0 ${W} ${H}`, class: "o-chart", role: "img", "aria-label": "entrou e gastou por mês" });
     const ticks = 4;
     for (let i = 0; i <= ticks; i++) { const v = (maxV / ticks) * i; svg.append(S("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: "o-grid" }), S("text", { x: pad.l - 6, y: y(v) + 3, class: "o-axis", "text-anchor": "end" }, K.S.hide ? "" : K.moneyK(v).replace("R$ ", ""))); }
     data.forEach((d, i) => {
@@ -426,7 +480,7 @@
       g.append(S("rect", { x: x + bw * 0.1, y: y(d.inc), width: w, height: Math.max(0, H - pad.b - y(d.inc)), class: "o-bar in" }));
       g.append(S("rect", { x: x + bw * 0.1 + w, y: y(d.out), width: w, height: Math.max(0, H - pad.b - y(d.out)), class: "o-bar out" + (d.cov && d.cov.miss.some((x) => x.k === "extrato") ? " inc" : "") }));
       if (o.stackInv && d.inv > 0) g.append(S("rect", { x: x + bw * 0.1 + w, y: y(d.out + d.inv), width: w, height: Math.max(0, y(d.out) - y(d.out + d.inv)), class: "o-bar inv" }));
-      g.append(S("rect", { x, y: pad.t, width: bw, height: H - pad.t - pad.b, class: "o-hit" }, S("title", null, K.mLong(d.m) + "\nentrou " + K.money(d.inc) + "\nsaiu " + K.money(d.out) + (d.inv ? "\ninvestido " + K.money(d.inv) : "") + (d.cov && !d.cov.complete ? "\nincompleto: " + K.covReason(d.cov) : ""))));
+      g.append(S("rect", { x, y: pad.t, width: bw, height: H - pad.t - pad.b, class: "o-hit" }, S("title", null, K.mLong(d.m) + "\nentrou " + K.money(d.inc) + "\ngastou " + K.money(d.out) + (d.inv ? "\nfoi pra investimentos " + K.money(d.inv) : "") + (d.cov && !d.cov.complete ? "\nincompleto: " + K.covReason(d.cov) : ""))));
       if (data.length <= 14 || i % Math.ceil(data.length / 12) === 0) svg.append(S("text", { x: x + bw / 2, y: H - 8, class: "o-axis", "text-anchor": "middle" }, data.length > 14 ? K.mLabel(d.m).replace("/20", "/") : K.mLabel(d.m).slice(0, 3)));
       svg.append(g);
     });
@@ -436,7 +490,7 @@
       pts.forEach((p) => { if (!p) { pen = false; return; } path += (pen ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); pen = true; });
       svg.append(S("path", { d: path, class: "o-rate" }));
     }
-    return h("div", { class: "o-chartwrap" }, svg, h("div", { class: "o-legend o-small" }, h("span", null, h("i", { class: "sw in" }), "entrou"), h("span", null, h("i", { class: "sw out" }), "gastou (conta + fatura paga)"), o.stackInv ? h("span", null, h("i", { class: "sw inv" }), "investido") : null, h("span", null, h("i", { class: "sw inc" }), "mês incompleto"), o.rate ? h("span", null, h("i", { class: "sw rate" }), "taxa de poupança (−100% a +100%)") : null));
+    return h("div", { class: "o-chartwrap" }, svg, h("div", { class: "o-legend o-small" }, h("span", null, h("i", { class: "sw in" }), "entrou"), h("span", null, h("i", { class: "sw out" }), "gastou (conta + fatura paga)"), o.stackInv ? h("span", null, h("i", { class: "sw inv" }), "investiu") : null, h("span", null, h("i", { class: "sw inc" }), "falta o extrato"), o.rate ? h("span", null, h("i", { class: "sw rate" }), "quanto sobrou do que entrou (%)") : null));
   };
 
   P.spark = (vals, o) => {
@@ -465,14 +519,14 @@
     for (let i = 0; i <= 4; i++) { const v = (maxV / 4) * i; svg.append(S("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: "o-grid" }), S("text", { x: pad.l - 6, y: y(v) + 3, class: "o-axis", "text-anchor": "end" }, K.S.hide ? "" : K.moneyK(v).replace("R$ ", ""))); }
     let d = ""; ser.forEach((p, i) => { d += (i ? "L" : "M") + x(p.d).toFixed(1) + " " + y(p.v).toFixed(1); });
     svg.append(S("path", { d: d + `L${x(ser[ser.length - 1].d)} ${H - pad.b}L${pad.l} ${H - pad.b}Z`, class: "o-area" }), S("path", { d, class: "o-line" }));
-    if (o.floor) { svg.append(S("line", { x1: pad.l, x2: W - pad.r, y1: y(o.floor), y2: y(o.floor), class: "o-floor" }), S("text", { x: W - pad.r, y: y(o.floor) - 4, class: "o-axis floor", "text-anchor": "end" }, "piso " + K.moneyK(o.floor))); }
+    if (o.floor) { svg.append(S("line", { x1: pad.l, x2: W - pad.r, y1: y(o.floor), y2: y(o.floor), class: "o-floor" }), S("text", { x: W - pad.r, y: y(o.floor) - 4, class: "o-axis floor", "text-anchor": "end" }, "saldo mínimo " + K.moneyK(o.floor))); }
     const years = new Set(ser.map((p) => p.d.slice(0, 4)));
     for (const yy of years) { const dd = yy + "-01-01"; if (dd >= ser[0].d) svg.append(S("text", { x: x(dd), y: H - 8, class: "o-axis", "text-anchor": "middle" }, yy)); }
     if (o.events) for (const e of o.events) {
       if (e.d < ser[0].d || e.d > ser[ser.length - 1].d) continue;
       const g = S("g", { class: "o-ev " + e.k, on: { click: () => o.onEvent && o.onEvent(e) } });
       const cx = x(e.d);
-      g.append(S("line", { x1: cx, x2: cx, y1: H - pad.b, y2: H - pad.b - 8 - Math.min(40, Math.abs(e.v) / 400), class: "o-evl" }), S("circle", { cx, cy: H - pad.b - 8 - Math.min(40, Math.abs(e.v) / 400), r: 3.2, class: "o-evd" }), S("title", null, K.dLabel(e.d) + " · " + ({ salario: "salário", aluguel: "aluguel", investido: "enviado pra investir", voltou: "voltou", grande: "gasto grande" }[e.k]) + " · " + K.money(e.v) + "\n" + e.t.ds));
+      g.append(S("line", { x1: cx, x2: cx, y1: H - pad.b, y2: H - pad.b - 8 - Math.min(40, Math.abs(e.v) / 400), class: "o-evl" }), S("circle", { cx, cy: H - pad.b - 8 - Math.min(40, Math.abs(e.v) / 400), r: 3.2, class: "o-evd" }), S("title", null, K.dLabel(e.d) + " · " + ({ salario: "salário", aluguel: "aluguel", investido: "foi pra investimentos", voltou: "voltou dos investimentos", grande: "gasto grande" }[e.k]) + " · " + K.money(e.v) + "\n" + e.t.ds));
       svg.append(g);
     }
     if (o.onPick) {
@@ -514,7 +568,7 @@
       const lo = Math.min(x0, x1), hi = Math.max(x0, x1);
       const tone = r.total ? "tot" : r.v > 0 ? "up" : FLOWTONE[r.k] || "down";
       list.append(h("button", { type: "button", class: "o-wfrow" + (r.total ? " total" : ""), on: { click: () => !r.total && o && o.onStep && o.onStep(r.k) } },
-        h("span", { class: "o-wfl" }, r.label, r.q ? h("span", { class: "o-qmark", title: (K.FLOWS[r.k] || {}).q || "" }, "?") : null),
+        h("span", { class: "o-wfl" }, r.label),
         h("span", { class: "o-wfbar" }, h("i", { class: tone, style: { left: (Math.max(0, lo) / max) * 100 + "%", width: Math.max(0.6, ((hi - Math.max(0, lo)) / max) * 100) + "%" } })),
         h("span", { class: "o-num o-wfv " + (r.total ? "" : r.v > 0 ? "pos" : "neg") }, r.total ? K.money(r.v) : K.money(r.v, { sign: true }))));
     });
@@ -536,8 +590,8 @@
       const outras = rg.entrouP - salario;
       const catSum = Object.values(out).reduce((x, y) => x + y, 0);
       const terms = [
-        { id: "inv", label: rg.investLiq >= 0 ? "investiu (líquido)" : "voltou dos investimentos", v: rg.investLiq, kind: "inv" },
-        { id: "emp", label: rg.emprestLiq >= 0 ? "emprestou (líquido)" : "te devolveram empréstimos", v: rg.emprestLiq, kind: "inv" },
+        { id: "inv", label: rg.investLiq >= 0 ? "investiu" : "voltou dos investimentos", v: rg.investLiq, kind: "inv" },
+        { id: "emp", label: rg.emprestLiq >= 0 ? "emprestou" : "te devolveram empréstimos", v: rg.emprestLiq, kind: "inv" },
         { id: "card", label: rg.gastou - catSum >= 0 ? "fatura paga de compras anteriores" : "compras no cartão ainda não pagas", v: rg.gastou - catSum, kind: "exp" },
         { id: "sav", label: rg.saldoVar >= 0 ? "saldo da conta subiu" : "saiu do saldo da conta", v: rg.saldoVar - rg.outrosInt, kind: rg.saldoVar >= 0 ? "sav" : "def" },
       ];
@@ -552,7 +606,7 @@
       const thr = 0.012 * Math.max(1, totalIn);
       if (!st.showSmall) {
         const smallR = right.filter((n) => n.mega && n.v < thr && !st.open.has(n.mega));
-        if (smallR.length > 1) { right = right.filter((n) => !smallR.includes(n)); right.push({ id: "exp:_small", label: "outros " + smallR.length + " grupos", v: smallR.reduce((x, n) => x + n.v, 0), kind: "exp", small: true }); }
+        if (smallR.length > 1) { right = right.filter((n) => !smallR.includes(n)); right.push({ id: "exp:_small", label: "outros " + K.pl(smallR.length, "grupo"), v: smallR.reduce((x, n) => x + n.v, 0), kind: "exp", small: true }); }
       }
       const leaves = [];
       for (const r of right) if (r.mega && st.open.has(r.mega)) for (const [sk, v] of Object.entries(sub).filter(([sk]) => sk.startsWith(r.mega + "|")).sort((a, b) => b[1] - a[1])) leaves.push({ id: "sub:" + sk, parent: r.id, mega: r.mega, cat: sk.split("|")[1], label: K.catLabel(r.mega, sk.split("|")[1]), v, kind: "sub" });
@@ -588,7 +642,7 @@
       right.forEach((n) => node(n, leaves.length ? "end" : "start", leaves.length ? n.x - 6 : n.x + colW + 6));
       leaves.forEach((n) => node(n, "start", n.x + colW + 6));
       wrap.append(h("div", { class: "o-scrollx" }, svg));
-      wrap.append(h("div", { class: "o-sk-foot o-small o-dim" }, "esquerda: de onde veio · direita: pra onde foi (cartão pela data da compra) · clique num grupo pra abrir · clique numa folha pra ver os lançamentos ",
+      wrap.append(h("div", { class: "o-sk-foot o-small o-dim" }, "esquerda: de onde veio · direita: pra onde foi (cartão pela data da compra) · clique num grupo pra abrir · clique numa categoria pra ver os lançamentos ",
         P.btn("abrir tudo", () => { Object.keys(out).forEach((k) => st.open.add(k)); draw(); }, "ghost sm"), P.btn("fechar tudo", () => { st.open.clear(); st.showSmall = false; draw(); }, "ghost sm")));
       wrap.totals = { totalIn, totalOut, net };
     };
@@ -605,25 +659,25 @@
     const el = h("div", { class: "o-player" });
     const draw = () => {
       el.textContent = "";
-      const lo = h("input", { type: "range", min: 0, max: ms.length - 1, value: st.lo, "aria-label": "início", on: { input: (e) => { st.lo = Math.min(+e.target.value, st.hi); fire(); } } });
-      const hi = h("input", { type: "range", min: 0, max: ms.length - 1, value: st.hi, "aria-label": "fim", on: { input: (e) => { st.hi = Math.max(+e.target.value, st.lo); fire(); } } });
+      const lo = h("input", { type: "range", min: 0, max: ms.length - 1, value: st.lo, "aria-label": "de", on: { input: (e) => { st.lo = Math.min(+e.target.value, st.hi); fire(); } } });
+      const hi = h("input", { type: "range", min: 0, max: ms.length - 1, value: st.hi, "aria-label": "até", on: { input: (e) => { st.hi = Math.max(+e.target.value, st.lo); fire(); } } });
       el.append(
         h("div", { class: "o-player-c" },
           h("button", { type: "button", class: "o-iconbtn", "aria-label": st.playing ? "pausar" : "tocar", on: { click: () => { st.playing ? stop() : play(); draw(); } } }, P.icon(st.playing ? "pause" : "play")),
           h("button", { type: "button", class: "o-iconbtn", "aria-label": "voltar um mês", on: { click: () => step(-1) } }, P.icon("prev")),
           h("button", { type: "button", class: "o-iconbtn", "aria-label": "avançar um mês", on: { click: () => step(1) } }, P.icon("next")),
-          h("select", { "aria-label": "velocidade", disabled: st.playing, on: { change: (e) => (st.speed = +e.target.value) } }, [[1500, "lenta"], [800, "média"], [350, "rápida"], [120, "turbo"]].map(([v, l]) => h("option", { value: v, selected: st.speed === v }, l))),
-          h("select", { "aria-label": "modo", disabled: st.playing, on: { change: (e) => (st.mode = e.target.value) } }, [["window", "janela que anda"], ["expand", "acumulando"]].map(([v, l]) => h("option", { value: v, selected: st.mode === v }, l))),
+          h("select", { "aria-label": "velocidade", disabled: st.playing, on: { change: (e) => (st.speed = +e.target.value) } }, [[1500, "lenta"], [800, "média"], [350, "rápida"], [120, "muito rápida"]].map(([v, l]) => h("option", { value: v, selected: st.speed === v }, l))),
+          h("select", { "aria-label": "modo", disabled: st.playing, on: { change: (e) => (st.mode = e.target.value) } }, [["window", "período fixo"], ["expand", "acumulado"]].map(([v, l]) => h("option", { value: v, selected: st.mode === v }, l))),
           h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: st.loop, on: { change: (e) => (st.loop = e.target.checked) } }), " repetir"),
           h("span", { class: "o-num o-player-r" }, K.mLabel(ms[st.lo]) + " → " + K.mLabel(ms[st.hi]))),
-        h("div", { class: "o-player-t" }, lo, hi));
+        h("div", { class: "o-player-t" }, h("label", { class: "o-player-s" }, h("span", { class: "o-flabel" }, "de"), lo), h("label", { class: "o-player-s" }, h("span", { class: "o-flabel" }, "até"), hi)));
     };
     const fire = () => { el.querySelector(".o-player-r") && (el.querySelector(".o-player-r").textContent = K.mLabel(ms[st.lo]) + " → " + K.mLabel(ms[st.hi])); o.onRange(ms[st.lo] + "-01", K.monthEnd(ms[st.hi])); };
     const step = (d) => { const span = st.hi - st.lo; if (st.hi + d > ms.length - 1 || st.lo + d < 0) { if (st.loop && d > 0) { st.hi = span; st.lo = 0; if (st.mode === "expand") st.lo = 0; } else return false; } else { st.hi += d; if (st.mode === "window") st.lo += d; } draw(); fire(); return true; };
     const play = () => { st.playing = true; if (st.mode === "expand") { st.lo = 0; st.hi = Math.min(st.hi, 2); } timer = setInterval(() => { if (!step(1)) stop(); }, st.speed); };
     const stop = () => { st.playing = false; clearInterval(timer); timer = null; draw(); };
     draw();
-    el.teardown = () => clearInterval(timer);
+    el.teardown = () => { clearInterval(timer); timer = null; st.playing = false; };
     return el;
   };
 
@@ -641,10 +695,10 @@
         h("span", { class: "o-dim o-small o-fnote" }, F.preset === "custom" ? "" : K.presetRange(F.preset, K.S.month).label + (K.latestDate() ? " · último dado: " + K.dLabel(K.latestDate()) : ""))),
       o.noSearch ? null : h("div", { class: "o-fgroup grow" }, q),
       chips([["conta", "conta corrente"], ["cartao", "cartão"]], "acc", "conta"),
-      o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "foi pra outra conta sua"], ["conta_sua_entrada", "veio de outra conta sua"], ["voltou", "voltou"], ["emprestou", "emprestou"], ["devolveram", "te devolveram"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
+      o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "pra sua conta em outro banco"], ["conta_sua_entrada", "da sua conta em outro banco"], ["voltou", "voltou dos investimentos"], ["emprestou", "emprestou"], ["devolveram", "te devolveram"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
       o.megas === false ? null : h("div", { class: "o-fgroup" }, h("span", { class: "o-flabel" }, "grupo"), h("select", { "aria-label": "grupo", on: { change: (e) => { F.megas = e.target.value ? [e.target.value] : []; onChange(); } } }, h("option", { value: "" }, "todos"), [...new Set(K.TX.map((t) => t.m))].sort().map((m) => h("option", { value: m, selected: (F.megas || [])[0] === m }, K.megaLabel(m))))),
-      h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.internal, on: { change: (e) => { F.internal = e.target.checked; onChange(); } } }), " mostrar internos"),
-      h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.sweep, on: { change: (e) => { F.sweep = e.target.checked; onChange(); } } }), " mostrar vai-e-vem do CDB"),
+      h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.internal, on: { change: (e) => { F.internal = e.target.checked; onChange(); } } }), " mostrar transferências entre suas contas e pagamentos de fatura"),
+      h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.sweep, on: { change: (e) => { F.sweep = e.target.checked; onChange(); } } }), " mostrar o vai-e-vem automático do CDB"),
       o.compare ? h("label", { class: "o-inline" }, "comparar com ", h("select", { on: { change: (e) => { F.compare = e.target.value; onChange(); } } }, [["none", "—"], ["prev", "período anterior"], ["yoy", "mesmo período do ano anterior"]].map(([v, l]) => h("option", { value: v, selected: F.compare === v }, l)))) : null,
       o.views === false ? null : h("div", { class: "o-fgroup o-views" },
         h("select", { "aria-label": "visões salvas", on: { change: (e) => { const v = K.S.views.find((x) => x.name === e.target.value); if (v) { Object.assign(F, JSON.parse(v.F)); onChange(); } } } }, h("option", { value: "" }, "visões salvas (" + K.S.views.length + ")"), K.S.views.map((v) => h("option", { value: v.name }, v.name))),
@@ -658,7 +712,7 @@
     const csv = K.csv(txs);
     const ta = h("textarea", { class: "o-csv", rows: 6, readonly: true, "aria-label": "CSV" }, csv.split("\n").slice(0, 40).join("\n") + (txs.length > 39 ? "\n…" : ""));
     return h("div", { class: "o-csvbox" },
-      h("div", { class: "o-row" }, h("b", null, K.int(txs.length) + " linhas, exatamente os filtros da tela (internos e CDB inclusos só se estiverem visíveis)"),
+      h("div", { class: "o-row" }, h("b", null, K.pl(txs.length, "linha") + ", exatamente o que está na tela"),
         P.btn(h("span", null, P.icon("dl"), " baixar .csv"), () => { const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" })); const a = h("a", { href: url, download: "ofin-" + K.S.today + ".csv" }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); }, ""),
         P.btn(h("span", null, P.icon("copy"), " copiar"), () => { const done = () => P.toast(ctx, "CSV copiado"); try { navigator.clipboard.writeText(csv).then(done, () => { ta.select(); P.toast(ctx, "selecionei o texto: ctrl+c", "warn"); }); } catch (e) { ta.select(); } }, "ghost")),
       ta);
@@ -690,28 +744,57 @@
     const rent = -K.txOfComp(m).filter((t) => t.m === "moradia" && t.c === "aluguel").reduce((s, t) => s + t.a, 0);
     const guardado = b && b.open != null ? b.close - b.open : null;
     const rows = [
-      { k: "btc", label: "BTC e corretoras", plan: pl.btc, real: a.investLiq, note: "tudo que saiu pra investir (cripto, corretora, outra conta sua) menos o que voltou" },
-      { k: "cdb", label: "CDB (o motor)", plan: pl.cdb, real: guardado, note: "o quanto o saldo Itaú (conta + CDB) subiu no mês" },
+      { k: "btc", label: "investimentos (cripto, corretora, outro banco)", plan: pl.btc, real: a.investLiq, note: "o que foi pra investimentos menos o que voltou" },
+      { k: "cdb", label: "CDB", plan: pl.cdb, real: guardado, note: "quanto o saldo do Itaú mudou no mês" },
       { k: "rent", label: "aluguel", plan: pl.rent, real: rent, note: rent ? "o aluguel deste mês, mesmo se pago adiantado no fim do mês anterior" : "nenhum aluguel deste mês passou pelo Itaú", inv: true },
     ];
     const bar = (real, plan, ok, cls) => h("div", { class: "o-planbar" }, plan ? [h("i", { class: cls || (ok ? "ok" : "warn"), style: { width: Math.min(100, (Math.max(0, real || 0) / plan) * 100 / 1.4) + "%" } }), h("span", { class: "o-planmark", style: { left: 100 / 1.4 + "%" } })] : null);
     const val = (real, plan, cls) => h("div", { class: "o-num o-planv " + (cls || "") }, K.moneyK(real), h("span", { class: "o-dim" }, plan ? " / " + K.moneyK(plan) : " · sem meta"));
     const floorOk = b && pl.floor ? b.close >= pl.floor : null;
+    const back = a.voltou + a.ambIn;
     return h("div", { class: "o-plan" },
       rows.map((r) => {
         const ok = r.plan ? (r.inv ? (r.real || 0) <= r.plan * 1.05 : (r.real || 0) >= r.plan * 0.95) : true;
         return h("div", { class: "o-planrow" }, h("div", { class: "o-planl" }, h("b", null, r.label), h("span", { class: "o-dim o-small" }, r.note)), bar(r.real, r.plan, ok), val(r.real, r.plan));
       }),
-      h("div", { class: "o-planrow" }, h("div", { class: "o-planl" }, h("b", null, "piso de liquidez"), h("span", { class: "o-dim o-small" }, pl.floor ? "saldo Itaú no fim do mês; regra: nunca abaixo de " + K.moneyK(pl.floor) : "saldo Itaú no fim do mês")),
+      o && o.latest ? P.cashRow(ctx, bar, val) : h("div", { class: "o-planrow" }, h("div", { class: "o-planl" }, h("b", null, "saldo mínimo"), h("span", { class: "o-dim o-small" }, pl.floor ? "saldo do Itaú no fim do mês; meta: nunca abaixo de " + K.moneyK(pl.floor) : "saldo do Itaú no fim do mês")),
         bar(b ? b.close : 0, pl.floor, floorOk, floorOk === false ? "err" : "ok"), val(b ? b.close : null, pl.floor, floorOk === false ? "neg" : "")),
-      a.voltou > 0 || a.ambIn > 0 ? h("div", { class: "o-alert warn" }, K.moneyK(a.voltou + a.ambIn) + " voltaram de cripto, corretora ou outra conta sua neste mês.") : h("div", { class: "o-alert ok" }, "mão única: nada voltou de cripto, corretora ou outra conta sua neste mês."),
+      back > 0 ? h("div", { class: "o-alert warn" }, K.moneyK(back) + " voltaram dos investimentos este mês.") : h("div", { class: "o-alert ok" }, "nada voltou dos investimentos este mês."),
       [pl.cdb, pl.btc, pl.rent, pl.floor].some((x) => x == null) ? h("div", { class: "o-dim o-small" }, "metas sem valor ficam sem barra: defina em 'editar metas'.") : null);
+  };
+
+  const SRC_NAME = { btg: "BTG", itau: "Itaú", nubank: "Nubank", inter: "Inter", xp: "XP", binance: "Binance", rico: "Rico", c6: "C6" };
+  const srcName = (x) => SRC_NAME[x] || String(x || "").toUpperCase();
+  P.cashRow = (ctx, bar, val) => {
+    const pl = K.S.plan;
+    const exM = [...K.coverage().ex.keys()].sort().pop();
+    const b = exM ? K.balance(exM) : null;
+    const itau = b && b.close != null ? b.close : null;
+    const snaps = K.S.snaps || [];
+    const total = (itau || 0) + snaps.reduce((x, sn) => x + sn.v, 0);
+    const parts = (itau != null ? [K.moneyK(itau) + " no Itaú (extrato de " + K.dShort(b.closeDate) + ")"] : []).concat(snaps.map((sn) => K.moneyK(sn.v) + " no " + (sn.asset ? sn.asset + " do " : "") + srcName(sn.source) + " (você informou em " + K.dShort(sn.d) + ")"));
+    const ok = pl.floor ? total >= pl.floor : null;
+    const cur = snaps.find((x) => x.source === "btg") || { source: "btg", asset: "CDB", v: null };
+    const vIn = h("input", { type: "number", step: "0.01", min: "0", value: cur.v != null && !K.S.hide ? cur.v.toFixed(2) : "", placeholder: "valor", "aria-label": "valor no BTG" });
+    const dIn = h("input", { type: "date", value: K.S.today, "aria-label": "data do valor" });
+    const saveSnap = P.btn("salvar", async () => {
+      const v = vIn.value.trim();
+      if (v === "" || !(+v >= 0)) { P.toast(ctx, "escreva quanto tem no BTG", "warn"); vIn.focus(); return; }
+      if (!dIn.value) { P.toast(ctx, "escolha a data", "warn"); dIn.focus(); return; }
+      const r = await K.saveSnapshot({ source: cur.source, asset: cur.asset, value_brl: v, taken_at: dIn.value });
+      r.ok ? P.toast(ctx, "saldo do BTG atualizado") : P.toast(ctx, r.why, "err");
+    }, "sm", { disabled: K.S.lock, title: K.S.lock ? "somente leitura" : null });
+    return h("div", { class: "o-cash" },
+      h("div", { class: "o-planrow" }, h("div", { class: "o-planl" }, h("b", null, "dinheiro disponível"), h("span", { class: "o-dim o-small" }, (parts.length ? parts.join(" + ") + (parts.length > 1 ? " = " + K.moneyK(total) : "") : "sem extrato") + (pl.floor ? " · saldo mínimo " + K.moneyK(pl.floor) : ""))),
+        bar(total, pl.floor, ok, ok === false ? "err" : "ok"), val(total, pl.floor, ok === false ? "neg" : "")),
+      h("details", { class: "o-snapedit" }, h("summary", null, "atualizar BTG"),
+        h("div", { class: "o-row" }, h("label", { class: "o-inline o-small" }, "valor R$ ", vIn), h("label", { class: "o-inline o-small" }, "em ", dIn), saveSnap)));
   };
 
   P.planSettings = (ctx) => {
     const pl = K.S.plan;
     const f = (k, l) => h("label", null, l, h("input", { type: "number", value: pl[k] == null ? "" : pl[k], step: 100, min: 0, placeholder: "sem meta", on: { change: async (e) => { const v = e.target.value === "" ? null : +e.target.value; const r = await K.savePlan({ [k]: v }); r.ok ? P.toast(ctx, "meta salva") : P.toast(ctx, r.why, "err"); } } }));
-    return h("div", { class: "o-row o-plansettings" }, f("cdb", "CDB/mês"), f("btc", "BTC/mês"), f("rent", "aluguel"), f("floor", "piso"), f("fireMonthly", "custo de vida FIRE/mês"), K.S.lock ? P.lockNote() : null);
+    return h("div", { class: "o-row o-plansettings" }, f("btc", "investir por mês"), f("cdb", "CDB por mês"), f("rent", "aluguel"), f("floor", "saldo mínimo"), f("fireMonthly", "custo de vida por mês (FIRE)"), K.S.lock ? P.lockNote() : null);
   };
 
   P.fire = (ctx) => {

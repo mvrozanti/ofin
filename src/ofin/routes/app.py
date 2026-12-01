@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -17,6 +17,7 @@ from ..config import settings
 from ..db import session_dep
 from ..models import (
     Account,
+    BalanceSnapshot,
     Budget,
     CategoryRule,
     Document,
@@ -41,6 +42,8 @@ PLAN_KINDS = {
     "fireMonthly": ("fire_monthly_cost", "custo de vida mensal no FIRE"),
 }
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+SNAP_SOURCE_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+MONEY_MAX = Decimal("1e16")
 APP_PATHS = ("/m/{month}", "/caixa", "/lancamentos", "/fluxo", "/documentos", "/documentos/{doc_id}", "/regras")
 
 
@@ -135,6 +138,9 @@ async def bundle(request: Request, s: AsyncSession = Depends(session_dep)) -> di
     goals = (await s.execute(select(Goal))).scalars().all()
     budgets = (await s.execute(select(Budget).where(Budget.enabled == True))).scalars().all()  # noqa: E712
     accounts = (await s.execute(select(Account))).scalars().all()
+    latest_snaps: dict[tuple, BalanceSnapshot] = {}
+    for snap in (await s.execute(select(BalanceSnapshot).order_by(BalanceSnapshot.taken_at, BalanceSnapshot.id))).scalars().all():
+        latest_snaps[(snap.source, snap.asset)] = snap
     by_kind = {g.kind: g for g in goals}
     plan = {k: (_f(by_kind[kind].target_amount) if kind in by_kind else None) for k, (kind, _) in PLAN_KINDS.items()}
     auth = request.state.auth
@@ -158,6 +164,10 @@ async def bundle(request: Request, s: AsyncSession = Depends(session_dep)) -> di
         "plan": plan,
         "budgets": {b.mega: float(b.amount) for b in budgets if not b.category},
         "acc": [{"id": a.id, "type": a.type, "sub": a.subtype, "name": a.name, "bal": _f(a.balance)} for a in accounts],
+        "snaps": [
+            {"source": x.source, "asset": x.asset, "value_brl": float(x.value_brl), "taken_at": x.taken_at.isoformat(), "note": x.note}
+            for x in latest_snaps.values()
+        ],
     }
 
 
@@ -228,6 +238,30 @@ def _money(v) -> Decimal:
     if not d.is_finite() or d < 0:
         raise HTTPException(400, "valor inválido")
     return d
+
+
+def _day(v) -> date:
+    try:
+        return date.fromisoformat(str(v or ""))
+    except ValueError:
+        raise HTTPException(400, "data inválida")
+
+
+def _snapshot_fields(payload: dict) -> dict:
+    source = str(payload.get("source") or "").strip().lower()
+    if not SNAP_SOURCE_RE.match(source):
+        raise HTTPException(400, "origem inválida")
+    asset = str(payload.get("asset") or "").strip().upper() or None
+    if asset and len(asset) > 32:
+        raise HTTPException(400, "ativo inválido")
+    value = _money(payload.get("value_brl"))
+    if value >= MONEY_MAX:
+        raise HTTPException(400, "valor inválido")
+    taken_at = _day(payload.get("taken_at"))
+    if taken_at > datetime.now(ZoneInfo(settings().timezone)).date():
+        raise HTTPException(400, "data no futuro")
+    note = str(payload.get("note") or "").strip() or None
+    return {"source": source, "asset": asset, "value_brl": value.quantize(Decimal("0.01")), "taken_at": taken_at, "note": note}
 
 
 @router.post("/api/rules")
@@ -340,6 +374,15 @@ async def plan_update(request: Request, payload: dict = Body(...), s: AsyncSessi
         s.add(g)
     await s.commit()
     return {"ok": True}
+
+
+@router.post("/api/snapshots")
+async def snapshot_create(request: Request, payload: dict = Body(...), s: AsyncSession = Depends(session_dep)) -> dict:
+    _require_write(request)
+    snap = BalanceSnapshot(**_snapshot_fields(payload))
+    s.add(snap)
+    await s.commit()
+    return {"ok": True, "id": snap.id}
 
 
 @router.put("/api/budgets/{mega}")
