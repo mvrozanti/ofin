@@ -62,11 +62,11 @@
       const w = K.TX.filter((x) => x.d >= t.d && x.d <= end && x.id !== t.id);
       const inv = -w.filter((x) => ["cripto", "corretora", "conta_sua_saida"].includes(x.flowP)).reduce((s, x) => s + x.a, 0);
       const gasto = w.filter((x) => x.flow === "gasto").reduce((s, x) => s + K.spendOf(x), 0);
-      const goal = (pl.cdb + pl.btc) / 2;
+      const goal = pl.btc ? pl.btc / Math.max(1, pays.length) : null;
       return h("button", { type: "button", class: "s-pay", on: { click: () => ctx.openTx(t.id) } },
         h("span", { class: "o-num" }, "dia " + t.d.slice(8) + " ", h("b", { class: "pos" }, K.moneyK(t.a)), t.flowP === "salario_conta_sua" ? " ?" : ""),
         h("span", { class: "d4-split" }, h("i", { class: "inv", style: { flex: Math.max(0.01, inv) } }), h("i", { class: "out", style: { flex: Math.max(0.01, gasto) } }), h("i", { class: "rest", style: { flex: Math.max(0.01, t.a - inv - gasto) } })),
-        h("span", { class: "o-small" }, "5 dias depois: ", h("b", { class: "acc" }, K.moneyK(inv) + " investido"), " · " + K.moneyK(gasto) + " gasto " + (inv >= goal * 0.9 ? "✓" : "· meta " + K.moneyK(goal))));
+        h("span", { class: "o-small" }, "5 dias depois: ", h("b", { class: "acc" }, K.moneyK(inv) + " investido"), " · " + K.moneyK(gasto) + " gasto " + (goal == null ? "" : inv >= goal * 0.9 ? "✓ meta " + K.moneyK(goal) : "· meta " + K.moneyK(goal))));
     }));
   }
 
@@ -82,7 +82,7 @@
       special.map((s) => h("button", { type: "button", class: "d9-env special " + s.tone, on: { click: s.act } }, h("div", { class: "d9-el" }, s.l, s.n ? P.chip(String(s.n), "warn") : null), h("div", { class: "o-num d9-ev" }, K.moneyK(s.v)), P.spark(s.ser, { w: 150, h: 30 }))),
       megas.map((mg) => {
         const ser = last24.map((x) => K.agg(x).byMega[mg] || 0), v = a.byMega[mg] || 0;
-        const avg = ser.slice(-13, -1).reduce((s, x) => s + x, 0) / 12, bud = K.S.plan.budgets[mg], hot = avg > 50 && v > avg * 1.5;
+        const prior = ser.slice(-13, -1), avg = prior.reduce((s, x) => s + x, 0) / Math.max(1, prior.length), bud = K.S.plan.budgets[mg], hot = avg > 100 && v > avg * 1.5 && v - avg > 100;
         return h("button", { type: "button", class: "d9-env" + (hot ? " hot" : ""), on: { click: () => onOpen(mg) } },
           h("div", { class: "d9-el" }, K.megaLabel(mg), hot ? P.chip("1,5× a média", "warn") : null), h("div", { class: "o-num d9-ev" }, K.moneyK(v)), h("div", { class: "o-small o-dim" }, "média 12m " + K.moneyK(avg)),
           bud ? h("div", { class: "d9-bud" }, h("i", { class: v > bud ? "over" : "", style: { width: Math.min(100, (v / bud) * 100) + "%" } }), h("span", { class: "o-small" }, K.moneyK(v) + " de " + K.moneyK(bud))) : null, P.spark(ser, { w: 150, h: 30 }));
@@ -148,7 +148,7 @@
 
   const APP = {
     build(root, ctx) {
-      const st = { tab: "mes", sub: "cat", env: null, F: { preset: "mes" }, tx: { page: 0, sel: new Set(), sort: "data", dir: "desc" }, rules: {}, docs: {}, doc: null, done: new Set(), cell: null, cur: 0, day: null, sk: { open: new Set() }, pst: null, editPlan: false, ans: null, pivotOpen: true };
+      const st = { tab: "mes", sub: "cat", env: null, F: Object.assign({ preset: "mes" }, K.presetRange("mes", K.S.month)), tx: { page: 0, sel: new Set(), sort: "data", dir: "desc" }, rules: {}, docs: {}, doc: null, done: new Set(), cell: null, cur: 0, day: null, sk: { open: new Set() }, pst: null, editPlan: false, ans: null, pivotOpen: true };
       const drawer = P.drawer(ctx);
       const ask = makeAsk(ctx);
       let player = null;
@@ -157,7 +157,7 @@
       ctx.openRule = (id) => { st.tab = "regras"; st.rules.q = (K.S.rules.find((r) => r.id === id) || {}).pattern || ""; st.rules.show = "todas"; render(); };
       ctx.openRules = (q) => { st.tab = "regras"; if (q === "problemas") st.rules.show = "problemas"; else st.rules.q = q || ""; render(); };
       ctx.showTx = (f) => { st.tab = "lanc"; st.F = Object.assign({ preset: "tudo" }, f); st.cell = null; st.tx.page = 0; st.cur = 0; if (f.sort) { st.tx.sort = f.sort; st.tx.dir = "desc"; } render(); };
-      ctx.goMonth = (m) => { K.S.month = m; st.tab = "mes"; st.env = null; st.doc = null; K.emit("month"); };
+      ctx.goMonth = (m) => { K.S.month = m; st.tab = "mes"; st.env = null; st.doc = null; st.day = null; if (st.mtx) st.mtx.sel.clear(); K.emit("month"); };
       ctx.st = st;
       const render = () => {
         if (player) { player.teardown(); player = null; }
@@ -240,7 +240,7 @@
         main.append(page);
         page.append(P.filterBar(ctx, st.F, () => { st.cell = null; st.tx.page = 0; st.cur = 0; render(); }, { id: "s-f", flows: true, compare: false }));
         page.append(h("details", { class: "s-pivot", open: st.pivotOpen || null, on: { toggle: (e) => (st.pivotOpen = e.target.open) } }, h("summary", null, "pivô grupo × mês, compras pela data (clique numa célula pra filtrar)"), pivot(ctx, st, st.F.preset === "mes" ? K.presetRange("12m", K.S.month) : st.F, (cell) => { st.cell = cell; st.tx.page = 0; st.cur = 0; render(); })));
-        const F2 = st.cell ? Object.assign({}, st.F, { from: st.cell.m + "-01", to: K.monthEnd(st.cell.m), megas: [st.cell.r] }) : st.F;
+        const F2 = st.cell ? Object.assign({}, st.F, { from: st.cell.m + "-01", to: K.monthEnd(st.cell.m), megas: [st.cell.r], comp: true }) : st.F;
         const txs = K.sortTx(K.filter(K.TX, F2), st.tx.sort, st.tx.dir);
         st.txs = txs;
         st.cur = Math.min(st.cur, Math.max(0, txs.length - 1));
@@ -271,12 +271,12 @@
       const unk = P.keys(ctx, {
         "/": () => { const q = root.querySelector("#s-ask"); q && q.focus(); },
         Escape: () => { drawer.close(); if (st.ans) { st.ans = null; render(); } },
-        j: () => { if (st.tab === "lanc") moveTo(st.cur + 1); else { K.S.month = K.prevM(K.S.month); st.env = null; K.emit("month"); } },
+        j: () => { if (st.tab === "lanc") moveTo(st.cur + 1); else { const p = K.prevM(K.S.month); if (K.months().includes(p)) ctx.goMonth(p); } },
         k: () => { if (st.tab === "lanc") moveTo(st.cur - 1); else { const n = K.nextM(K.S.month); if (K.months().includes(n)) { K.S.month = n; st.env = null; K.emit("month"); } } },
         c: () => { if (st.tab === "lanc" && st.txs && st.txs[st.cur]) ctx.openTx(st.txs[st.cur].id); },
         x: () => { const t = st.tab === "lanc" && st.txs && st.txs[st.cur]; if (t) { st.tx.sel.has(t.id) ? st.tx.sel.delete(t.id) : st.tx.sel.add(t.id); render(); } },
         e: () => { if (st.tab === "lanc") { st.csv = !st.csv; render(); } },
-        "g m": () => { st.tab = "mes"; render(); }, "g c": () => { st.tab = "caixa"; render(); }, "g l": () => { st.tab = "lanc"; render(); }, "g f": () => { st.tab = "fluxo"; render(); }, "g d": () => { st.tab = "docs"; st.doc = null; render(); }, "g r": () => { st.tab = "regras"; render(); },
+        "g m": () => { st.tab = "mes"; K.emit("nav"); }, "g c": () => { st.tab = "caixa"; K.emit("nav"); }, "g l": () => { st.tab = "lanc"; K.emit("nav"); }, "g f": () => { st.tab = "fluxo"; K.emit("nav"); }, "g d": () => { st.tab = "docs"; st.doc = null; K.emit("nav"); }, "g r": () => { st.tab = "regras"; K.emit("nav"); },
       });
       const go = (f) => {
         const where = { mes: "aba mês: frase + equação (ⓘ em cada número)", onde: "mês → escada do saldo; fluxo → sankey com investido", plano: "mês → o plano + os pagamentos (editar metas)", confianca: "mês → chip de confiança, ⓘ, 'ainda vai mudar'; documentos → matriz", semdestino: "mês → pede sua atenção → dar destino; lançamentos em faxina", baixar: "caixa (primeiro cartão) e documentos → baixar agora", buscar: "barra de perguntas no topo (/), pivô em lançamentos, categorias do mês", conferir: "documentos → parede → um documento", regras: "aba regras ('só as com problema' a partir da caixa)", csv: "lançamentos → copiar CSV (tecla e)", visoes: "lançamentos → barra de filtros → visões salvas", atalhos: "/ pergunta · j/k mês (ou linha em lançamentos) · c x e · g m/c/l/f/d/r" };
@@ -312,7 +312,7 @@
     else st.tab = "mes";
   }
   function routeOf(st) {
-    if (st.tab === "mes") return "/m/" + K.S.month;
+    if (st.tab === "mes") return K.S.month ? "/m/" + K.S.month : "/";
     if (st.tab === "caixa") return "/caixa";
     if (st.tab === "lanc") return "/lancamentos";
     if (st.tab === "fluxo") return "/fluxo";
@@ -335,7 +335,7 @@
     root.addEventListener("click", () => setTimeout(sync, 0));
     window.addEventListener("popstate", () => { parseRoute(st); inst.render(); });
     const t = document.querySelector("title");
-    const retitle = () => { t.textContent = "ofin · " + ({ mes: K.mLong(K.S.month), caixa: "caixa", lanc: "lançamentos", fluxo: "fluxo", docs: "documentos", regras: "regras" }[st.tab] || ""); };
+    const retitle = () => { t.textContent = "ofin · " + ({ mes: K.S.month ? K.mLong(K.S.month) : "", caixa: "caixa", lanc: "lançamentos", fluxo: "fluxo", docs: "documentos", regras: "regras" }[st.tab] || ""); };
     retitle();
     K.on(retitle); root.addEventListener("click", () => setTimeout(retitle, 0));
   }).catch((e) => { root.textContent = ""; root.append(h("div", { class: "o-page" }, P.error(e.message))); });

@@ -220,7 +220,7 @@
             ruleBox,
             h("label", null, "nota", inp("note", { tag: "textarea", rows: 2, placeholder: "opcional" })),
             h("div", { class: "o-actions" },
-              t.flow === "gasto" || K.S.loans.has(t.id) ? P.btn(K.S.loans.has(t.id) ? "não é mais a receber" : "marcar como empréstimo (a receber)", async () => { const was = K.S.loans.has(t.id); const r = await K.loanMark(t.id); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, was ? "desmarcado" : "marcado como a receber"); } }, "ghost", { disabled: K.S.lock }) : null,
+              t.at === "BANK" && (t.flow === "gasto" || K.S.loans.has(t.id)) ? P.btn(K.S.loans.has(t.id) ? "não é mais a receber" : "marcar como empréstimo (a receber)", async () => { const was = K.S.loans.has(t.id); const r = await K.loanMark(t.id); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, was ? "desmarcado" : "marcado como a receber"); } }, "ghost", { disabled: K.S.lock }) : null,
               P.btn("cancelar", close, "ghost"), save),
             P.lockNote())));
     };
@@ -424,7 +424,7 @@
       const g = S("g", { class: "o-barg" + (d.m === K.S.month ? " cur" : ""), on: { click: () => o.onMonth && o.onMonth(d.m) } });
       const w = Math.max(1, bw * 0.38);
       g.append(S("rect", { x: x + bw * 0.1, y: y(d.inc), width: w, height: Math.max(0, H - pad.b - y(d.inc)), class: "o-bar in" }));
-      g.append(S("rect", { x: x + bw * 0.1 + w, y: y(d.out), width: w, height: Math.max(0, H - pad.b - y(d.out)), class: "o-bar out" + (d.cov && !d.cov.complete ? " inc" : "") }));
+      g.append(S("rect", { x: x + bw * 0.1 + w, y: y(d.out), width: w, height: Math.max(0, H - pad.b - y(d.out)), class: "o-bar out" + (d.cov && d.cov.miss.some((x) => x.k === "extrato") ? " inc" : "") }));
       if (o.stackInv && d.inv > 0) g.append(S("rect", { x: x + bw * 0.1 + w, y: y(d.out + d.inv), width: w, height: Math.max(0, y(d.out) - y(d.out + d.inv)), class: "o-bar inv" }));
       g.append(S("rect", { x, y: pad.t, width: bw, height: H - pad.t - pad.b, class: "o-hit" }, S("title", null, K.mLong(d.m) + "\nentrou " + K.money(d.inc) + "\nsaiu " + K.money(d.out) + (d.inv ? "\ninvestido " + K.money(d.inv) : "") + (d.cov && !d.cov.complete ? "\nincompleto: " + K.covReason(d.cov) : ""))));
       if (data.length <= 14 || i % Math.ceil(data.length / 12) === 0) svg.append(S("text", { x: x + bw / 2, y: H - 8, class: "o-axis", "text-anchor": "middle" }, data.length > 14 ? K.mLabel(d.m).replace("/20", "/") : K.mLabel(d.m).slice(0, 3)));
@@ -529,39 +529,35 @@
     const wrap = h("div", { class: "o-sankey" });
     const draw = () => {
       wrap.textContent = "";
-      const txs = K.TX.filter((t) => (!st.from || t.d >= st.from) && (!st.to || t.d <= st.to));
-      const inc = {}, out = {}, sub = {};
-      let invT = 0, backT = 0, empT = 0;
-      for (const t of txs) {
-        if (t.flow === "renda") { const k = o.proposed ? (t.flowP === "voltou" ? "voltou" : t.flowP === "rendimento" ? "rendimento" : t.c || "outros") : t.c || "outros"; inc[k] = (inc[k] || 0) + t.a; }
-        if (o.proposed && t.flowP === "salario_conta_sua") inc.salario = (inc.salario || 0) + t.a;
-        if (t.flow === "gasto") { const v = K.spendOf(t); const mg = t.m || "outros"; out[mg] = (out[mg] || 0) + v; const sk = mg + "|" + (t.c || "outros"); sub[sk] = (sub[sk] || 0) + v; }
-        if (o.proposed && (t.flowP === "cripto" || t.flowP === "corretora" || t.flowP === "conta_sua_saida")) invT -= t.a;
-        if (o.proposed && t.flowP === "conta_sua_entrada") inc.conta_sua = (inc.conta_sua || 0) + t.a;
-        if (o.proposed && t.flowP === "emprestou") empT -= t.a;
-        if (o.proposed && t.flowP === "devolveram") inc.devolveram = (inc.devolveram || 0) + t.a;
-      }
-      for (const k in out) if (out[k] <= 0) delete out[k];
-      const totalIn = Object.values(inc).reduce((a, b) => a + b, 0);
-      const totalOut = Object.values(out).reduce((a, b) => a + b, 0) + invT + empT;
-      const net = totalIn - totalOut;
-      const left = Object.entries(inc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "in:" + k, label: k === "devolveram" ? "te devolveram (empréstimo)" : k === "conta_sua" ? "veio de outra conta sua" : k === "voltou" ? "voltou de cripto" : K.catLabel("renda", k), v, kind: k === "conta_sua" ? "amb" : "in" }));
-      if (net < 0) left.push({ id: "deficit", label: "tirou do saldo", v: -net, kind: "def" });
-      let right = Object.entries(out).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ id: "exp:" + k, mega: k, label: K.megaLabel(k), v, kind: K.DARK.includes(k) ? "dark" : "exp" }));
+      const rg = K.rangeAgg(st.from, st.to);
+      const out = {}, sub = {};
+      for (const m of rg.months) { const ag = K.agg(m); for (const [k, v] of Object.entries(ag.byMega)) out[k] = (out[k] || 0) + v; for (const [k, v] of Object.entries(ag.byCat)) sub[k] = (sub[k] || 0) + v; }
+      const salario = rg.months.reduce((s2, m) => { const f = K.agg(m).flows; return s2 + (f.salario || 0) + (f.salario_conta_sua || 0); }, 0);
+      const outras = rg.entrouP - salario;
+      const catSum = Object.values(out).reduce((x, y) => x + y, 0);
+      const terms = [
+        { id: "inv", label: rg.investLiq >= 0 ? "investiu (líquido)" : "voltou dos investimentos", v: rg.investLiq, kind: "inv" },
+        { id: "emp", label: rg.emprestLiq >= 0 ? "emprestou (líquido)" : "te devolveram empréstimos", v: rg.emprestLiq, kind: "inv" },
+        { id: "card", label: rg.gastou - catSum >= 0 ? "fatura paga de compras anteriores" : "compras no cartão ainda não pagas", v: rg.gastou - catSum, kind: "exp" },
+        { id: "sav", label: rg.saldoVar >= 0 ? "saldo da conta subiu" : "saiu do saldo da conta", v: rg.saldoVar - rg.outrosInt, kind: rg.saldoVar >= 0 ? "sav" : "def" },
+      ];
+      const left = [{ id: "in:salario", label: "salário", v: salario, kind: "in" }, { id: "in:outras", label: "outras entradas", v: outras, kind: "in" }, { id: "in:rend", label: "rendimento do CDB", v: rg.rendP, kind: "in" }].filter((n) => n.v > 0.5);
+      let right = Object.entries(out).filter(([, v]) => v > 0.5).sort((x, y) => y[1] - x[1]).map(([k, v]) => ({ id: "exp:" + k, mega: k, label: K.megaLabel(k), v, kind: K.DARK.includes(k) ? "dark" : "exp" }));
+      const negCats = Object.entries(out).filter(([, v]) => v < -0.5).reduce((x, [, v]) => x - v, 0);
+      if (negCats) left.push({ id: "in:devol", label: "devoluções de compras", v: negCats, kind: "in" });
+      for (const tm of terms) { if (tm.v > 0.5) right.push(tm); else if (tm.v < -0.5) left.push(Object.assign({}, tm, { v: -tm.v, kind: tm.kind === "sav" ? "def" : "in" })); }
+      const totalIn = left.reduce((x, n) => x + n.v, 0);
+      const totalOut = right.reduce((x, n) => x + n.v, 0);
+      const net = rg.saldoVar;
       const thr = 0.012 * Math.max(1, totalIn);
       if (!st.showSmall) {
-        const smallL = left.filter((n) => n.kind === "in" && n.v < thr);
-        if (smallL.length > 1) { left.splice(0, left.length, ...left.filter((n) => !smallL.includes(n))); left.push({ id: "in:_small", label: "outras entradas (" + smallL.length + ")", v: smallL.reduce((s, n) => s + n.v, 0), kind: "in", small: true }); }
         const smallR = right.filter((n) => n.mega && n.v < thr && !st.open.has(n.mega));
-        if (smallR.length > 1) { right = right.filter((n) => !smallR.includes(n)); right.push({ id: "exp:_small", label: "outros " + smallR.length + " grupos", v: smallR.reduce((s, n) => s + n.v, 0), kind: "exp", small: true }); }
+        if (smallR.length > 1) { right = right.filter((n) => !smallR.includes(n)); right.push({ id: "exp:_small", label: "outros " + smallR.length + " grupos", v: smallR.reduce((x, n) => x + n.v, 0), kind: "exp", small: true }); }
       }
-      if (invT > 0) right.unshift({ id: "inv", label: "investido / outras contas suas", v: invT, kind: "inv" });
-      if (empT > 0) right.unshift({ id: "emp", label: "emprestou", v: empT, kind: "inv" });
-      if (net > 0) right.push({ id: "sav", label: "sobrou", v: net, kind: "sav" });
       const leaves = [];
       for (const r of right) if (r.mega && st.open.has(r.mega)) for (const [sk, v] of Object.entries(sub).filter(([sk]) => sk.startsWith(r.mega + "|")).sort((a, b) => b[1] - a[1])) leaves.push({ id: "sub:" + sk, parent: r.id, mega: r.mega, cat: sk.split("|")[1], label: K.catLabel(r.mega, sk.split("|")[1]), v, kind: "sub" });
       const W = 900, colW = 14;
-      const tot = Math.max(totalIn + Math.max(0, -net), 1);
+      const tot = Math.max(totalIn, totalOut, 1);
       const Hn = Math.max(320, 22 * Math.max(left.length, right.length, leaves.length) + 40);
       const gap = 6, padT = 10;
       const scale = (Hn - padT * 2 - gap * Math.max(left.length, right.length, leaves.length || 1)) / tot;

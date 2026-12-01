@@ -33,8 +33,7 @@ GROCERIES = (
 RESTAURANTS = (
     "restaur", "lanchon", "bar e lan", "burguer", "burger", "pizza", "pizzar",
     "padaria", "doceria", "sorvet", "cervej", "boteco", "bistro", "churrasc",
-    "casting bar", "bibibij", "consolacao", "consolação", "cardeal",
-    "highlander", "patio", "patior", "ifd", "ifood",
+    "casting bar", "bibibij", "patior", "ifd", "ifood",
 )
 TRANSPORTATION = (
     "uberrides", "uber*", "uber bv", "99tax", "99app", "99pop",

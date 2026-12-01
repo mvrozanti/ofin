@@ -40,8 +40,8 @@
   const MES_LONGO = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
   K.mLabel = (m) => { const [y, mo] = m.split("-"); return MES[+mo - 1] + "/" + y; };
   K.mLong = (m) => { const [y, mo] = m.split("-"); return MES_LONGO[+mo - 1] + " de " + y; };
-  K.dLabel = (d) => { const [y, mo, da] = d.split("-"); return da + "/" + mo + "/" + y; };
-  K.dShort = (d) => { const [, mo, da] = d.split("-"); return da + "/" + mo; };
+  K.dLabel = (d) => { if (!d) return "—"; const [y, mo, da] = String(d).split("-"); return da + "/" + mo + "/" + y; };
+  K.dShort = (d) => { if (!d) return "—"; const [, mo, da] = String(d).split("-"); return da + "/" + mo; };
   K.nextM = (m) => { let [y, mo] = m.split("-").map(Number); mo++; if (mo === 13) { mo = 1; y++; } return y + "-" + String(mo).padStart(2, "0"); };
   K.prevM = (m) => { let [y, mo] = m.split("-").map(Number); mo--; if (mo === 0) { mo = 12; y--; } return y + "-" + String(mo).padStart(2, "0"); };
   K.monthEnd = (m) => { const [y, mo] = m.split("-").map(Number); return m + "-" + String(new Date(y, mo, 0).getDate()).padStart(2, "0"); };
@@ -70,7 +70,7 @@
 
   K.DARK = ["pix_out", "transferencia", "outros"];
   const CRYPTO = ["latam", "aibr", "gowd", "pagali", "bifinity", "novadax"];
-  const BROKER = ["investimento", "fundo_investimento"];
+  const BROKER = ["investimento", "fundo_investimento", "resgate_investimento"];
   const CRYPTO_RE = /gowd|novadax|aibr|bifinity|latam|pagali|binance/i;
   K.CRYPTO = CRYPTO;
 
@@ -136,17 +136,56 @@
       t.internal = t.m === "internal";
       t.flow = flowOf(t);
       t.flowSpend = t.flow === "gasto";
-      t.dark = t.flowSpend && (K.DARK.includes(t.m) || !t.m);
       t.flowP = flowProposed(t);
       t.cm = K.compMonth(t);
+      t.refundOf = null; t.refundTax = false; t.refundExact = false;
     }
+    pairReversals();
+    pairCardPayments();
     markOwnSalary();
     matchRefunds();
+    for (const t of K.TX) {
+      const debit = (t.at === "BANK" && t.a < 0) || (t.at === "CREDIT" && t.a > 0);
+      t.dark = t.flowSpend && debit && !t.refundOf && !t.refundTax && (K.DARK.includes(t.m) || !t.m);
+    }
+  }
+
+  const ONE_DAY = 864e5;
+  const daysApart = (a, b) => Math.abs(Date.parse(a.d) - Date.parse(b.d)) / ONE_DAY;
+  function neutralize(t) { t.flow = "interno"; t.flowSpend = false; t.flowP = "estornado"; }
+  function pairReversals() {
+    const bank = K.TX.filter((t) => t.at === "BANK" && !t.sw);
+    const used = new Set();
+    for (const t of bank) {
+      const estorno = t.a > 0 && t.m === "internal" && t.c === "estorno";
+      const devOut = t.a < 0 && t.m === "renda" && t.c === "devolucao_pix";
+      if (!estorno && !devOut) continue;
+      const cents = Math.round(Math.abs(t.a) * 100);
+      const mirror = bank.filter((x) => x !== t && !used.has(x) && Math.sign(x.a) === -Math.sign(t.a) && Math.round(Math.abs(x.a) * 100) === cents && Date.parse(x.d) <= Date.parse(t.d) && daysApart(x, t) <= (estorno ? 3 : 7)).pop();
+      if (mirror && (devOut || mirror.flow !== "gasto")) {
+        used.add(mirror); used.add(t);
+        neutralize(mirror); neutralize(t);
+        t.reversalOf = mirror; mirror.reversedBy = t;
+        continue;
+      }
+      if (estorno) { t.flow = "gasto"; t.flowSpend = true; t.flowP = "gasto"; t.refundGeneric = true; }
+    }
+  }
+  function pairCardPayments() {
+    const cardPays = K.TX.filter((t) => t.at === "CREDIT" && t.k === "payment");
+    for (const t of K.TX) {
+      if (t.at !== "BANK" || t.sw) continue;
+      if (t.a > 0 && (t.c === "credito_cartao" || t.c === "devolucao_saldo_credor")) { t.flow = "interno"; t.flowSpend = false; t.flowP = "fatura_paga"; continue; }
+      if (t.a < 0 && t.flow === "interno" && t.flowP !== "fatura_paga" && cardPays.some((x) => x.d === t.d && Math.abs(Math.abs(x.a) + t.a) < 0.005)) t.flowP = "fatura_paga";
+    }
   }
 
   function matchRefunds() {
     const debits = K.TX.filter((t) => t.at === "BANK" && t.flow === "gasto" && t.a < 0);
     const purchases = K.TX.filter((t) => t.at === "CREDIT" && t.flow === "gasto" && t.a > 0);
+    const left = new Map();
+    const room = (x) => (left.has(x) ? left.get(x) : Math.abs(x.a));
+    const take = (x, v) => left.set(x, room(x) - v);
     for (const t of K.TX) {
       if (t.at !== "CREDIT" || t.flow !== "gasto" || t.a >= 0) continue;
       const day = Date.parse(t.d), cents = Math.round(-t.a * 100);
@@ -155,33 +194,37 @@
       t.refundOf = null; t.refundExact = false;
       if (t.refundTax) continue;
       const key = t.dn.replace(/^(cancelamento|estorno|credito)\S*\s*(parcial|de|da|do|compra)?\s*/g, "").replace(/[^a-z0-9]/g, "").slice(0, 5);
-      const exact = purchases.filter((x) => within(x, 60) && Math.round(x.a * 100) === cents).pop();
-      const same = key.length >= 3 ? purchases.filter((x) => within(x, 90) && x.dn.replace(/[^a-z0-9]/g, "").startsWith(key)).pop() : null;
-      t.refundOf = exact || same || purchases.filter((x) => within(x, 10) && x.a > -t.a).pop() || null;
-      t.refundExact = !!(exact || same);
+      const exact = purchases.filter((x) => within(x, 60) && Math.round(x.a * 100) === cents && room(x) >= -t.a - 0.005).pop();
+      const sameAll = key.length >= 3 ? purchases.filter((x) => within(x, 120) && x.dn.replace(/[^a-z0-9]/g, "").startsWith(key)) : [];
+      const same = sameAll.filter((x) => room(x) >= -t.a - 0.005).pop() || sameAll.pop() || null;
+      t.refundOf = exact || same || null;
+      t.refundExact = !!t.refundOf;
+      if (t.refundOf) { take(t.refundOf, -t.a); t.cm = t.refundOf.cm; }
     }
     for (const t of K.TX) {
       if (t.at === "CREDIT") continue;
-      t.refundOf = null;
       if (!(t.flow === "gasto" && t.at === "BANK" && t.a > 0)) continue;
       const day = Date.parse(t.d), cents = Math.round(t.a * 100);
       const within = (x, days) => { const dx = Date.parse(x.d); return dx <= day && day - dx <= days * 864e5; };
-      const hit = debits.filter((x) => within(x, 40) && Math.round(-x.a * 100) === cents).pop();
+      const hit = debits.filter((x) => within(x, 40) && Math.round(-x.a * 100) === cents && room(x) >= t.a - 0.005).pop();
       t.refundExact = !!hit;
-      t.refundOf = hit || debits.filter((x) => within(x, 3) && -x.a > t.a).pop() || null;
+      t.refundOf = hit || null;
+      if (hit) { take(hit, t.a); t.cm = hit.cm; }
     }
   }
-  K.spendMega = (t) => (t.refundTax ? "taxas" : t.refundOf ? t.refundOf.m : t.m === "renda" ? "outros" : t.m) || "outros";
-  K.spendCat = (t) => (t.refundTax ? "iof" : t.refundOf ? t.refundOf.c : t.m === "renda" ? "devolucao" : t.c) || "outros";
+  const REFUND_GROUP = new Set(["renda", "internal"]);
+  K.spendMega = (t) => (t.refundTax ? "taxas" : t.refundOf ? t.refundOf.m : REFUND_GROUP.has(t.m) ? "outros" : t.m) || "outros";
+  K.spendCat = (t) => (t.refundTax ? "iof" : t.refundOf ? t.refundOf.c : REFUND_GROUP.has(t.m) ? "devolucao" : t.c) || "outros";
 
   function markOwnSalary() {
     const salMonths = new Set(K.TX.filter((t) => t.flowP === "salario" && t.a > 0).map((t) => t.d.slice(0, 7)));
     for (const t of K.TX) {
       if (t.flowP !== "conta_sua_entrada" || t.src === "manual") continue;
       const m = t.d.slice(0, 7);
-      if (salMonths.has(m)) continue;
       const day = +t.d.slice(8), last = +K.monthEnd(m).slice(8);
-      const payday = Math.abs(day - 15) <= 2 || day >= last - 3;
+      const payMonth = day <= 2 ? K.prevM(m) : m;
+      if (salMonths.has(payMonth)) continue;
+      const payday = Math.abs(day - 15) <= 2 || day >= last - 3 || day <= 2;
       if (payday && t.a >= 1000 && t.a <= 7000) t.flowP = "salario_conta_sua";
     }
   }
@@ -211,6 +254,7 @@
         if (t.a < 0 && (CRYPTO.includes(t.c) || BROKER.includes(t.c))) return CRYPTO.includes(t.c) ? "cripto" : "corretora";
         if (t.a < 0 && t.c === "transferencia_propria") return "conta_sua_saida";
         if (t.a > 0 && t.c === "transferencia_propria") return "conta_sua_entrada";
+        if (t.a > 0 && CRYPTO.includes(t.c)) return "voltou";
         if (t.a > 0 && (t.c === "estorno" || BROKER.includes(t.c)) && CRYPTO_RE.test(t.ds)) return "voltou";
         if (t.a > 0 && BROKER.includes(t.c)) return "voltou";
         if (t.a > 0 && t.c === "estorno") return "estorno";
@@ -218,6 +262,7 @@
         return "interno";
       }
       if (f === "renda") {
+        if (t.c === "credito_cartao") return "fatura_paga";
         if (t.c === "rendimento_cdb") return "rendimento";
         if (CRYPTO_RE.test(t.ds)) return "voltou";
         if (t.c === "salario") return "salario";
@@ -241,6 +286,7 @@
     corretora: { label: "enviado pra corretora", sign: -1, group: "investido" },
     conta_sua_saida: { label: "foi pra outra conta sua", sign: -1, group: "investido", q: "PIX pra outra conta no seu nome (BTG, Binance…); conta como investido" },
     emprestou: { label: "emprestou", sign: -1, group: "emprestimo", q: "dinheiro que alguém te deve; não é gasto" },
+    estornado: { label: "devolvido (estorno)", sign: 0, group: "interno" },
     devolveram: { label: "te devolveram (empréstimo)", sign: 1, group: "emprestimo" },
     interno: { label: "outros internos", sign: -1, group: "interno" },
   };
@@ -248,6 +294,7 @@
   function docsFor() {
     const ex = new Map(), fa = new Map();
     for (const d of K.DOCS) {
+      if (d.y == null || d.mo == null) continue;
       const k = d.y + "-" + String(d.mo).padStart(2, "0");
       (d.t === "extrato" ? ex : fa).set(k, d);
     }
@@ -260,13 +307,15 @@
     const all = [...ex.keys(), ...fa.keys()].sort();
     let m = all[0];
     const last = [...ex.keys()].sort().pop();
+    const cardFrom = fa.size ? [...fa.keys()].sort()[0] : null;
     const out = [];
     while (m <= last) {
       const miss = [];
       if (!ex.has(m)) miss.push({ k: "extrato", m });
-      if (!fa.has(m)) miss.push({ k: "fatura_mes", m });
-      if (!fa.has(K.nextM(m))) miss.push({ k: "fatura_seguinte", m: K.nextM(m) });
-      out.push({ month: m, miss, complete: !miss.length, card: !miss.some((x) => x.k !== "extrato") ? "ok" : miss.filter((x) => x.k !== "extrato").length === 2 ? "sem" : "parcial" });
+      const cardNA = !cardFrom || m < cardFrom;
+      if (!cardNA && !fa.has(m)) miss.push({ k: "fatura_mes", m });
+      if (!cardNA && !fa.has(K.nextM(m))) miss.push({ k: "fatura_seguinte", m: K.nextM(m) });
+      out.push({ month: m, miss, complete: !miss.length, card: cardNA ? "na" : !miss.some((x) => x.k !== "extrato") ? "ok" : miss.filter((x) => x.k !== "extrato").length === 2 ? "sem" : "parcial" });
       m = K.nextM(m);
     }
     return { months: out, incomplete: out.filter((x) => !x.complete), ex, fa, first: all[0], last };
@@ -347,7 +396,7 @@
     const per = {};
     for (const t of K.TX) {
       if (t.flow !== "emprestimo" || (upTo && t.d > upTo)) continue;
-      const who = t.m === "emprestimo" ? t.c : K.catLabel(t.m, t.c);
+      const who = t.m === "emprestimo" ? t.c : "marcados como a receber";
       const p = per[who] || (per[who] = { who, open: 0, since: t.d });
       p.open -= t.a;
     }
@@ -355,7 +404,7 @@
   };
   K.txOfMonth = (m) => memo("tom:" + m, () => K.TX.filter((t) => t.d.startsWith(m)));
   K.txOfComp = (m) => memo("toc:" + m, () => K.TX.filter((t) => t.cm === m));
-  K.compMonth = (t) => (t.m === "moradia" && +t.d.slice(8) >= 25 ? K.nextM(t.d.slice(0, 7)) : t.d.slice(0, 7));
+  K.compMonth = (t) => (t.m === "moradia" && t.c === "aluguel" && +t.d.slice(8) >= 25 ? K.nextM(t.d.slice(0, 7)) : t.d.slice(0, 7));
 
   K.agg = (m) => memo("agg:" + m, () => {
     const txs = m === "*" ? K.TX : K.txOfMonth(m);
@@ -392,7 +441,7 @@
     a.gastoConta = -(bf.gasto || 0);
     a.gastou = a.gastoConta + a.faturaPaga;
     a.investLiq = a.investido - a.voltou - a.ambIn;
-    a.outrosInt = bf.interno || 0;
+    a.outrosInt = (bf.interno || 0) + (bf.estornado || 0);
     a.guardou = a.entrouP + a.rendP - a.gastou;
     a.emprestou = -(bf.emprestou || 0);
     a.devolveram = bf.devolveram || 0;
@@ -424,7 +473,7 @@
   };
   K.balanceSeries = () => memo("balser", () => {
     const out = [];
-    for (const d of K.DOCS) if (d.t === "extrato") for (const x of (d.s.cdb_snapshots || [])) out.push({ d: x.date, v: +x.cdb_balance + 1 });
+    for (const d of K.DOCS) if (d.t === "extrato") for (const x of (d.s.cdb_snapshots || [])) out.push({ d: x.date, v: +x.cdb_balance + (x.date < "2024-02-01" ? 10 : 1) });
     out.sort((a, b) => (a.d < b.d ? -1 : 1));
     return out;
   });
@@ -458,14 +507,17 @@
   K.filter = (txs, F) => {
     const q = F.q ? K.norm(F.q) : null;
     return txs.filter((t) => {
-      if (F.from && t.d < F.from) return false;
-      if (F.to && t.d > F.to) return false;
+      const day = F.comp ? t.cm + "-15" : t.d;
+      if (F.from && day < F.from) return false;
+      if (F.to && day > F.to) return false;
       if (F.acc && F.acc.length && !F.acc.includes(t.at === "BANK" ? "conta" : "cartao")) return false;
-      if (F.megas && F.megas.length && !F.megas.includes(t.m || "outros")) return false;
-      if (F.cats && F.cats.length && !F.cats.includes((t.m || "outros") + "|" + (t.c || "outros"))) return false;
+      const mg = F.comp ? K.spendMega(t) : t.m || "outros", ct = F.comp ? K.spendCat(t) : t.c || "outros";
+      if (F.megas && F.megas.length && !F.megas.includes(mg)) return false;
+      if (F.cats && F.cats.length && !F.cats.includes(mg + "|" + ct)) return false;
+      if (F.comp && !t.flowSpend) return false;
       if (F.flows && F.flows.length && !F.flows.includes(t.flowP)) return false;
-      if (!F.internal && t.flow === "interno" && !(F.flows && F.flows.length)) return false;
-      if (!F.sweep && t.sw) return false;
+      if (!F.internal && t.flow === "interno" && !(F.flows && F.flows.length) && F.rule == null) return false;
+      if (!F.sweep && t.sw && F.rule == null) return false;
       if (F.dark && !t.dark) return false;
       if (F.rule != null && t.rule !== F.rule) return false;
       if (F.src && t.src !== F.src) return false;
@@ -524,7 +576,7 @@
     else if (c.miss.some((x) => x.k === "extrato")) issues.push({ sev: "err", k: "cobertura", t: "falta o extrato deste mês: os totais vão mudar" });
     else if (!c.complete) issues.push({ sev: "info", k: "cobertura", t: "os totais estão fechados (vêm do extrato); só as categorias do cartão estão incompletas: " + K.covReason(c) });
     if (a.salaryOwn > 0) issues.push({ sev: "info", k: "salario_provavel", t: K.moneyK(a.salaryOwn) + " de PIX seus contados como salário pela outra conta (provável)" });
-    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou nesta conta (" + K.moneyK(a.entrouP + a.rendP) + "): a renda do mês caiu em outro banco, então 'guardou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram de outra conta sua" : "") });
+    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou no Itaú este mês (" + K.moneyK(a.entrouP + a.rendP) + "), então 'sobrou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + K.moneyK(a.ambIn) + " vieram de outra conta sua" : "") });
     if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: a.darkN + " gasto(s) sem destino somando " + K.moneyK(a.dark) });
     if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: K.moneyK(a.investido) + " saíram pra investir (cripto, corretora ou outra conta sua)" });
     const wf = K.waterfall(m);
@@ -547,9 +599,10 @@
   K.write = async (method, path, body, label) => {
     if (K.S.lock) return { ok: false, why: "somente leitura: entre pra editar" };
     const snap = K.snapshot();
-    const r = await K.api(method, path, body);
+    let r;
+    try { r = await K.api(method, path, body); } catch (e) { return { ok: false, why: "sem conexão com o servidor; tente de novo" }; }
     if (!r.ok) return r;
-    await K.reload();
+    try { await K.reload(); } catch (e) { return { ok: false, why: "gravei, mas não consegui recarregar a página: atualize" }; }
     r.changed = K.changedSince(snap);
     if (label) K.S.log.unshift({ when: Date.now(), t: label + (r.changed ? " · " + r.changed + " lançamentos mudaram" : "") });
     return r;
