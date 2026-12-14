@@ -1,0 +1,18 @@
+[Unit]
+Description=ofin-ask: answers ofin's Pergunte with the Claude CLI behind bubblewrap, for the VPS over the tailnet
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/state/ofin/runtime/ofin-ask/bin/ofin-ask
+Environment=PATH=/run/current-system/sw/bin
+Environment=OFIN_ASK_PORT=6690
+Environment=OFIN_ASK_ALLOW=127.0.0.1,100.84.78.83
+Environment=OFIN_ASK_MODEL=sonnet
+MemoryMax=2G
+MemorySwapMax=0
+CPUWeight=20
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
