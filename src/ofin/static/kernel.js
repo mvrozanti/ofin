@@ -31,6 +31,7 @@
     resgate_investimento: "voltou da corretora", restituicao_ir: "restituição do IR", correios: "Correios", jogos: "jogos", manutencao: "manutenção",
     tarifa: "tarifa do banco", familia: "família", doceria: "doceria", youtube_super: "YouTube (Super Chat)", givesendgo: "vaquinha (GiveSendGo)",
     compra_debito: "compra no débito", internacional_outros: "compra internacional", google: "Google", tinder: "Tinder",
+    vale_refeicao: "vale-refeição",
   };
   K.megaLabel = (m) => MEGA_PT[m || "outros"] || (m || "outros").replace(/_/g, " ");
   K.catLabel = (m, c) => {
@@ -114,6 +115,9 @@
 
   function txSign(at, a) { return at === "CREDIT" ? (a < 0 ? "credit" : "debit") : (a > 0 ? "credit" : "debit"); }
   K.txSign = txSign;
+  K.AT = ["BANK", "CREDIT", "BENEFIT"];
+  K.ACC_KEY = { BANK: "conta", CREDIT: "cartao", BENEFIT: "vale" };
+  K.ACC_LABEL = { BANK: "conta", CREDIT: "cartão", BENEFIT: "vale" };
 
   function compile(r) {
     const c = { ...r, pat: r.pattern_type === "regex" ? r.pattern || "" : (r.pattern || "").toLowerCase() };
@@ -167,7 +171,7 @@
     markOwnSalary();
     matchRefunds();
     for (const t of K.TX) {
-      const debit = (t.at === "BANK" && t.a < 0) || (t.at === "CREDIT" && t.a > 0);
+      const debit = t.at === "CREDIT" ? t.a > 0 : t.a < 0;
       t.dark = t.flowSpend && debit && !t.refundOf && !t.refundTax && (K.DARK.includes(t.m) || !t.m);
     }
   }
@@ -203,7 +207,7 @@
   }
 
   function matchRefunds() {
-    const debits = K.TX.filter((t) => t.at === "BANK" && t.flow === "gasto" && t.a < 0);
+    const debits = K.TX.filter((t) => t.at !== "CREDIT" && t.flow === "gasto" && t.a < 0);
     const purchases = K.TX.filter((t) => t.at === "CREDIT" && t.flow === "gasto" && t.a > 0);
     const left = new Map();
     const room = (x) => (left.has(x) ? left.get(x) : Math.abs(x.a));
@@ -225,10 +229,10 @@
     }
     for (const t of K.TX) {
       if (t.at === "CREDIT") continue;
-      if (!(t.flow === "gasto" && t.at === "BANK" && t.a > 0)) continue;
+      if (!(t.flow === "gasto" && t.a > 0)) continue;
       const day = Date.parse(t.d), cents = Math.round(t.a * 100);
       const within = (x, days) => { const dx = Date.parse(x.d); return dx <= day && day - dx <= days * 864e5; };
-      const hit = debits.filter((x) => within(x, 40) && Math.round(-x.a * 100) === cents && room(x) >= t.a - 0.005).pop();
+      const hit = debits.filter((x) => x.at === t.at && within(x, 40) && Math.round(-x.a * 100) === cents && room(x) >= t.a - 0.005).pop();
       t.refundExact = !!hit;
       t.refundOf = hit || null;
       if (hit) { take(hit, t.a); t.cm = hit.cm; }
@@ -258,6 +262,11 @@
     return t.m !== "pessoas";
   }
   function flowOf(t) {
+    if (t.at === "BENEFIT") {
+      if (t.m === "internal") return "interno";
+      if (t.a > 0 && t.k === "deposit") return "beneficio";
+      return t.a !== 0 ? "gasto" : "zero";
+    }
     if (t.at === "BANK") {
       if (t.sw) return "sweep";
       if (t.m === "emprestimo" || K.S.loans.has(t.id)) return "emprestimo";
@@ -303,6 +312,7 @@
     voltou: { label: "voltou dos investimentos", sign: 1, group: "voltou" },
     estorno: { label: "estornos", sign: 1, group: "entrou" },
     gasto: { label: "gastos", sign: -1, group: "saiu" },
+    beneficio: { label: "vale-refeição recebido", sign: 1, group: "vale" },
     fatura_paga: { label: "fatura do cartão paga", sign: -1, group: "saiu" },
     cripto: { label: "enviado pra cripto", sign: -1, group: "investido" },
     corretora: { label: "enviado pra corretora", sign: -1, group: "investido" },
@@ -318,7 +328,7 @@
     for (const d of K.DOCS) {
       if (d.y == null || d.mo == null) continue;
       const k = d.y + "-" + String(d.mo).padStart(2, "0");
-      (d.t === "extrato" ? ex : fa).set(k, d);
+      if (d.t === "extrato") ex.set(k, d); else if (d.t === "fatura") fa.set(k, d);
     }
     return { ex, fa };
   }
@@ -384,10 +394,10 @@
     const txs = K.TX.filter((t) => t.doc === doc.i);
     const rows = [];
     const r2 = (x) => Math.round(x * 100) / 100;
-    const row = (label, expected, computed, hint) => {
+    const row = (label, expected, computed, hint, unit) => {
       const e = expected === null || expected === undefined ? null : r2(+expected);
       const c = r2(computed);
-      rows.push({ label, expected: e, computed: c, ok: e === null ? null : Math.abs(e - c) < 0.005, diff: e === null ? 0 : r2(c - e), hint });
+      rows.push({ label, expected: e, computed: c, ok: e === null ? null : Math.abs(e - c) < 0.005, diff: e === null ? 0 : r2(c - e), hint, unit: unit || "brl" });
     };
     if (doc.t === "extrato") {
       let rc = 0, rd = 0, sc = 0, sd = 0;
@@ -397,6 +407,14 @@
       row("soma do que foi pro CDB (automático)", s.sweep_debit_total, sd, "");
       row("soma do que voltou do CDB (automático)", s.sweep_credit_total, sc, "");
       if (s.opening_balance != null && s.closing_balance != null) row("saldo inicial + entradas − saídas = saldo final", s.closing_balance, +s.opening_balance + rc - rd, "");
+    } else if (doc.t === "swile") {
+      let cr = 0, db = 0;
+      for (const t of txs) { if (t.a > 0) cr += t.a; else db -= t.a; }
+      row("movimentos lidos = descrições lidas", s.n_descriptions, s.n_movements, "o PDF imprime valores e descrições em páginas separadas; são pareados pela ordem", "n");
+      row("lançamentos importados", s.n_movements, txs.length, "um movimento que outro PDF do Swile já trouxe fica com aquele PDF", "n");
+      row("soma dos créditos (benefício e estornos)", s.credits_total, cr, "");
+      row("soma dos débitos", s.debits_total, db, "");
+      row("saldo nunca fica negativo (menor saldo)", 0, Math.min(0, +(s.min_running_balance || 0)), "o PDF não imprime saldo; ele é a soma dos movimentos a partir de zero");
     } else {
       let dom = 0, intl = 0, pay = 0, iofLines = 0;
       for (const t of txs) { if (t.k === "payment") pay += t.a; else if (t.k === "iof") iofLines += t.a; else if (t.intl) intl += t.a; else dom += t.a; }
@@ -430,17 +448,18 @@
 
   K.agg = (m) => memo("agg:" + m, () => {
     const txs = m === "*" ? K.TX : K.txOfMonth(m);
-    const a = { m, inc: 0, spend: 0, card: 0, bank: 0, dark: 0, darkN: 0, cdbInt: 0, salary: 0, flows: {}, bankFlows: {}, byMega: {}, byCat: {}, n: txs.length, uncategorizedTx: [] };
+    const a = { m, inc: 0, spend: 0, card: 0, bank: 0, vale: 0, valeIn: 0, dark: 0, darkN: 0, cdbInt: 0, salary: 0, flows: {}, bankFlows: {}, byMega: {}, byCat: {}, n: txs.length, uncategorizedTx: [] };
     for (const t of txs) {
+      if (t.flow === "beneficio") a.inc += t.a;
       if (t.flow === "renda") { a.inc += t.a; if (t.c === "rendimento_cdb") a.cdbInt += t.a; if (t.c === "salario") a.salary += t.a; }
       const fp = t.flowP;
-      if (fp && K.FLOWS[fp]) a.flows[fp] = (a.flows[fp] || 0) + (t.at === "BANK" ? t.a : -t.a);
+      if (fp && K.FLOWS[fp]) a.flows[fp] = (a.flows[fp] || 0) + (t.at === "CREDIT" ? -t.a : t.a);
       if (t.at === "BANK" && fp && K.FLOWS[fp]) a.bankFlows[fp] = (a.bankFlows[fp] || 0) + t.a;
     }
     for (const t of m === "*" ? K.TX : K.txOfComp(m)) {
       if (t.flow === "gasto") {
-        const v = t.at === "BANK" ? -t.a : t.a;
-        a.spend += v; if (t.at === "CREDIT") a.card += v; else a.bank += v;
+        const v = t.at === "CREDIT" ? t.a : -t.a;
+        a.spend += v; if (t.at === "CREDIT") a.card += v; else if (t.at === "BENEFIT") a.vale += v; else a.bank += v;
         const mg = K.spendMega(t);
         a.byMega[mg] = (a.byMega[mg] || 0) + v;
         const ck = mg + "|" + K.spendCat(t);
@@ -451,6 +470,7 @@
     a.net = a.inc - a.spend;
     const f = a.flows, bf = a.bankFlows;
     a.salaryOwn = f.salario_conta_sua || 0;
+    a.valeIn = f.beneficio || 0;
     a.entrouP = (f.salario || 0) + a.salaryOwn + (f.renda_outra || 0) + (f.estorno || 0);
     a.rendP = f.rendimento || 0;
     a.ambIn = f.conta_sua_entrada || 0;
@@ -532,7 +552,7 @@
       const day = F.comp ? t.cm + "-15" : t.d;
       if (F.from && day < F.from) return false;
       if (F.to && day > F.to) return false;
-      if (F.acc && F.acc.length && !F.acc.includes(t.at === "BANK" ? "conta" : "cartao")) return false;
+      if (F.acc && F.acc.length && !F.acc.includes(K.ACC_KEY[t.at])) return false;
       const mg = F.comp ? K.spendMega(t) : t.m || "outros", ct = F.comp ? K.spendCat(t) : t.c || "outros";
       if (F.megas && F.megas.length && !F.megas.includes(mg)) return false;
       if (F.cats && F.cats.length && !F.cats.includes(mg + "|" + ct)) return false;
@@ -556,7 +576,7 @@
     else s.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.ix - b.ix) * d);
     return s;
   };
-  K.spendOf = (t) => (t.flow === "gasto" ? (t.at === "BANK" ? -t.a : t.a) : 0);
+  K.spendOf = (t) => (t.flow === "gasto" ? (t.at === "CREDIT" ? t.a : -t.a) : 0);
 
   K.PRESETS = [
     { k: "mes", label: "mês" }, { k: "3m", label: "3 meses" }, { k: "6m", label: "6 meses" }, { k: "12m", label: "12 meses" },
@@ -578,7 +598,7 @@
 
   K.rangeAgg = (from, to) => {
     const ms = K.months().filter((m) => (!from || K.monthEnd(m) >= from) && (!to || m + "-01" <= to));
-    const keys = ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card", "gastou", "guardou", "investLiq", "saldoVar", "faturaPaga", "gastoConta", "salaryOwn", "outrosInt", "emprestou", "devolveram", "emprestLiq"];
+    const keys = ["inc", "spend", "net", "dark", "darkN", "investido", "voltou", "entrouP", "rendP", "ambIn", "sobrouP", "card", "gastou", "guardou", "investLiq", "saldoVar", "faturaPaga", "gastoConta", "salaryOwn", "outrosInt", "emprestou", "devolveram", "emprestLiq", "vale", "valeIn"];
     const t = { months: ms, incomplete: [] };
     for (const k of keys) t[k] = 0;
     for (const m of ms) {
@@ -690,7 +710,7 @@
     const lines = ["data,conta,valor,fluxo,grupo,categoria,origem,descricao"];
     const flowName = (t) => (t.flowP === "sweep" ? "vai-e-vem automático do CDB" : t.flowP === "gasto" ? "gasto" : K.FLOWS[t.flowP] ? K.FLOWS[t.flowP].label : t.flowP);
     const srcName = { manual: "à mão", regra: "regra", auto: "automática" };
-    for (const t of txs) lines.push([esc(t.d), esc(t.at === "BANK" ? "conta" : "cartão"), t.a.toFixed(2), esc(flowName(t)), esc(K.megaLabel(t.m)), esc(K.catLabel(t.m, t.c)), esc(srcName[t.src] || t.src), esc(t.ds)].join(","));
+    for (const t of txs) lines.push([esc(t.d), esc(K.ACC_LABEL[t.at]), t.a.toFixed(2), esc(flowName(t)), esc(K.megaLabel(t.m)), esc(K.catLabel(t.m, t.c)), esc(srcName[t.src] || t.src), esc(t.ds)].join(","));
     return lines.join("\n");
   };
 
@@ -733,7 +753,7 @@
 
   K.load = () => {
     const D = K.RAW;
-    K.TX = D.tx.map((r, ix) => ({ ix, id: r[0], d: r[1], at: r[2] ? "CREDIT" : "BANK", a: r[3], m0: r[4] || "outros", c0: r[5] || "outros", r0: r[6], ds: r[7] || "", sw: !!r[8], ji: !!r[9], k: r[10], intl: !!r[11], fx: r[12], doc: r[13], b: r[14] }));
+    K.TX = D.tx.map((r, ix) => ({ ix, id: r[0], d: r[1], at: K.AT[r[2]] || "BANK", a: r[3], m0: r[4] || "outros", c0: r[5] || "outros", r0: r[6], ds: r[7] || "", sw: !!r[8], ji: !!r[9], k: r[10], intl: !!r[11], fx: r[12], doc: r[13], b: r[14] }));
     for (const t of K.TX) t.dn = K.norm(t.ds);
     K.DOCS = D.docs.map((d, i) => ({ ...d, i }));
     K.S.rules = D.rules.map((r) => ({ ...r }));

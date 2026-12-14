@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import date as _date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterable
 
 import structlog
-from sqlalchemy import delete, select, text as sql_text
+from sqlalchemy import delete, func, select, text as sql_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,13 +23,16 @@ from .parsers.extrato_itau_v1 import (
 from .parsers.fatura_itau_v1 import FaturaParseResult, parse_fatura as _parse_fatura_path
 from .parsers.pdf import pdftotext_layout
 from .parsers.registry import detect_document_type
-from .parsers.validators import validate_extrato, validate_fatura
+from .parsers.swile_v1 import SwileParseResult, parse_swile as _parse_swile_path
+from .parsers.validators import validate_extrato, validate_fatura, validate_swile
 
 log = structlog.get_logger()
 
 ITEM_ID = "itau-pdf"
 ACCOUNT_CHECKING_ID = "itau-checking-17236-5"
 ACCOUNT_CREDIT_ID = "itau-credit-platinum-9132"
+SWILE_ITEM_ID = "swile-pdf"
+ACCOUNT_SWILE_ID = "swile-refeicao-alimentacao"
 
 IOF_DESCRIPTION = "IOF REPASSE INTERNACIONAL"
 
@@ -55,10 +59,10 @@ def _jsonable(v):
     return v
 
 
-async def _ensure_item(s: AsyncSession) -> None:
+async def _ensure_item(s: AsyncSession, item_id: str = ITEM_ID, connector_name: str = "itau-pdf") -> None:
     stmt = pg_insert(Item).values(
-        id=ITEM_ID,
-        connector_name="itau-pdf",
+        id=item_id,
+        connector_name=connector_name,
         status="active",
     ).on_conflict_do_nothing(index_elements=[Item.id])
     await s.execute(stmt)
@@ -74,10 +78,11 @@ async def _ensure_account(
     marketing_name: str,
     number: str,
     balance: Decimal | None = None,
+    item_id: str = ITEM_ID,
 ) -> None:
     values = {
         "id": account_id,
-        "item_id": ITEM_ID,
+        "item_id": item_id,
         "type": type_,
         "subtype": subtype,
         "name": name,
@@ -412,6 +417,58 @@ async def _iof_tx_row(s_db: AsyncSession, doc_id: str, account_id: str, result: 
     }
 
 
+async def _swile_to_tx_rows(s_db: AsyncSession, doc_id: str, account_id: str, result: SwileParseResult) -> list[dict]:
+    rows = []
+    for t in result.transactions:
+        sign = tx_sign("BENEFIT", t.amount)
+        mega, category, is_internal_eng, rule_id = await classify_tx(
+            s_db, description=t.description, account_type="BENEFIT", sign=sign,
+        )
+        refund = t.amount > 0 and "estorno" in t.description.lower()
+        kind = "refund" if refund else "deposit" if t.amount > 0 else None
+        rows.append(
+            {
+                "id": f"swile-{t.movement_id}",
+                "account_id": account_id,
+                "amount": t.amount,
+                "balance": None,
+                "currency_code": "BRL",
+                "description": t.description,
+                "description_raw": t.raw_line,
+                "type": "CREDIT" if t.amount > 0 else "DEBIT",
+                "category": category,
+                "category_id": None,
+                "payment_data": None,
+                "credit_card_metadata": {"kind": kind} if kind else None,
+                "merchant": {"name": t.description} if t.amount < 0 else None,
+                "date": t.when,
+                "raw": {
+                    "movement_id": t.movement_id,
+                    "at": t.at.isoformat(),
+                    "wallet": t.wallet,
+                    "is_internal": is_internal_eng,
+                },
+                "document_id": doc_id,
+                "raw_line": t.raw_line,
+                "mega": mega,
+                "rule_id": rule_id,
+            }
+        )
+    return rows
+
+
+async def _update_swile_balance(s: AsyncSession) -> None:
+    # The statement prints no balance. Every Swile import checks that the
+    # running sum from zero never goes negative, so the sum of all movements
+    # is the wallet balance.
+    total = (
+        await s.execute(select(func.coalesce(func.sum(Transaction.amount), 0)).where(Transaction.account_id == ACCOUNT_SWILE_ID))
+    ).scalar_one()
+    obj = await s.get(Account, ACCOUNT_SWILE_ID)
+    if obj is not None:
+        obj.balance = Decimal(str(total))
+
+
 def _statement_identity(doc_type: str, summary: dict | None) -> tuple:
     values = summary or {}
     return tuple(
@@ -614,6 +671,42 @@ async def import_pdf(s: AsyncSession, pdf_path: str | Path) -> dict:
         n = await _replace_doc_transactions(s, doc_id, tx_rows)
         return {"doc_id": doc_id, "type": "fatura", "path": str(p), "tx": n, "warnings": len(warnings)}
 
+    if doc_type == "swile":
+        result = _parse_swile_path(pdf_path)
+        warnings = validate_swile(result)
+        text = pdftotext_layout(pdf_path)
+        await _ensure_item(s, SWILE_ITEM_ID, "swile-pdf")
+        await _ensure_account(
+            s,
+            ACCOUNT_SWILE_ID,
+            type_="BENEFIT",
+            subtype="MEAL_VOUCHER",
+            name="Swile " + (result.summary.wallets[0] if result.summary.wallets else "benefício"),
+            marketing_name="Swile vale-refeição",
+            number="swile",
+            item_id=SWILE_ITEM_ID,
+        )
+        await _upsert_document(
+            s,
+            doc_id=doc_id,
+            source_path=str(p),
+            doc_type="swile",
+            issuer="swile",
+            parser_version=parser_version,
+            period_year=None,
+            period_month=None,
+            account_id=ACCOUNT_SWILE_ID,
+            summary=asdict(result.summary),
+            file_size=len(data),
+            file_sha256=file_sha,
+            raw_text=text,
+        )
+        tx_rows = await _swile_to_tx_rows(s, doc_id, ACCOUNT_SWILE_ID, result)
+        await _replace_warnings(s, doc_id, warnings)
+        n = await _replace_doc_transactions(s, doc_id, tx_rows)
+        await _update_swile_balance(s)
+        return {"doc_id": doc_id, "type": "swile", "path": str(p), "tx": n, "warnings": len(warnings)}
+
     return {"doc_id": doc_id, "type": "unknown", "path": str(p), "tx": 0, "warnings": 1}
 
 
@@ -647,7 +740,7 @@ async def import_directory(directory: str | Path) -> dict:
                 log.error("import_failed", path=str(pdf), err=str(e))
                 r = {"doc_id": None, "type": "error", "error": str(e), "path": str(pdf)}
             results.append(r)
-    counts = {"extrato": 0, "fatura": 0, "duplicate": 0, "conflict": 0, "unknown": 0, "error": 0}
+    counts = {"extrato": 0, "fatura": 0, "swile": 0, "duplicate": 0, "conflict": 0, "unknown": 0, "error": 0}
     for r in results:
         counts[r.get("type", "error")] = counts.get(r.get("type", "error"), 0) + 1
     return {"directory": str(d), "n": len(pdfs), "counts": counts, "results": results}

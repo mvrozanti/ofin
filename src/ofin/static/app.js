@@ -124,7 +124,7 @@
       h("tbody", null,
         sumRow("entrou", (m) => K.agg(m).entrouP + K.agg(m).rendP, "pos"), sumRow("investiu (foi − voltou)", (m) => K.agg(m).investLiq, "acc"),
         rows.map((r) => h("tr", { class: K.DARK.includes(r) ? "d5-dark" : "" }, h("td", null, K.megaLabel(r)), ms.map((m) => { const v = K.agg(m).byMega[r] || 0; const on = st.cell && st.cell.m === m && st.cell.r === r; return h("td", { class: "o-r o-num d5-c" + (on ? " on" : ""), style: { "--a": (v / max).toFixed(3) }, tabindex: 0, on: { click: () => onCell(on ? null : { m, r }) } }, v ? K.moneyK(v).replace("R$ ", "") : ""); }), h("td", { class: "o-r o-num" }, K.moneyK(groups[r])))),
-        sumRow("gastos por categoria (cartão pela data da compra)", (m) => K.agg(m).spend, "neg"), sumRow("saiu da conta pra gastar (cartão quando a fatura foi paga)", (m) => K.agg(m).gastou, "neg"), sumRow("diferença: cartão pago × comprado", (m) => K.agg(m).gastou - K.agg(m).spend, ""), sumRow("sobrou", (m) => K.agg(m).guardou, ""))));
+        sumRow("gastos por categoria (cartão pela data da compra)", (m) => K.agg(m).spend, "neg"), ms.some((m) => K.agg(m).vale) ? sumRow("… destes, pagos com o vale-refeição", (m) => K.agg(m).vale, "neg") : null, sumRow("saiu da conta pra gastar (cartão quando a fatura foi paga)", (m) => K.agg(m).gastou, "neg"), sumRow("diferença: cartão pago × comprado", (m) => K.agg(m).gastou - (K.agg(m).spend - K.agg(m).vale), ""), sumRow("sobrou", (m) => K.agg(m).guardou, ""))));
   }
 
   function makeAsk(ctx) {
@@ -256,6 +256,7 @@
           h("section", { class: "o-panel d2-close" }, h("h3", { class: "o-h3" }, "fechar " + K.mLabel(m)), checklist(m)),
           tabs([["cat", "categorias"], ["lanc", "lançamentos do mês", K.txOfMonth(m).length], ["dias", "dias"], ["docs", "documentos do mês"]], st.sub, (k) => { st.sub = k; st.env = null; render(); }),
           st.sub === "cat" && c && c.card !== "ok" ? h("div", { class: "o-small o-dim" }, "categorias pela data da compra; " + K.covReason(c) + ".") : null,
+          st.sub === "cat" && (a.vale || a.valeIn) ? h("div", { class: "o-small o-dim" }, "inclui " + K.money(a.vale) + " pagos com o vale-refeição (Swile), que não passa pela conta; o vale recebeu " + K.money(a.valeIn) + " neste mês.") : null,
           st.sub === "cat" ? (st.env ? envDetail(ctx, st, st.env, m, () => { st.env = null; render(); }) : envelopes(ctx, m, (mg) => { st.env = mg; render(); })) :
             st.sub === "lanc" ? P.txTable(ctx, K.filter(K.txOfMonth(m), { internal: true }), { state: st.mtx || (st.mtx = { page: 0, sel: new Set(), sort: "valor", dir: "desc" }), select: true, pageSize: 30, showCount: true }) :
               st.sub === "dias" ? h("div", { class: "o-two" }, P.heatmap(ctx, m, { day: st.day, onDay: (dd) => { st.day = dd; render(); } }), st.day ? h("div", null, h("h4", null, K.dLabel(st.day)), P.txTable(ctx, K.TX.filter((t) => t.d === st.day && !t.sw), { pageSize: 20, noSrc: true, empty: "nada neste dia" })) : h("p", { class: "o-dim o-small" }, "clique num dia")) :

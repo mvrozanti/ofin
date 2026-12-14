@@ -41,6 +41,7 @@ PLAN_KINDS = {
     "floor": ("liquidity_floor", "piso de liquidez"),
     "fireMonthly": ("fire_monthly_cost", "custo de vida mensal no FIRE"),
 }
+ACCOUNT_CODE = {"BANK": 0, "CREDIT": 1, "BENEFIT": 2}
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 SNAP_SOURCE_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 MONEY_MAX = Decimal("1e16")
@@ -125,7 +126,7 @@ async def bundle(request: Request, s: AsyncSession = Depends(session_dep)) -> di
         cc = t.credit_card_metadata or {}
         fx = cc.get("fx") or None
         tx.append([
-            t.id, t.date.isoformat(), 1 if at == "CREDIT" else 0, float(t.amount), t.mega, t.category, t.rule_id,
+            t.id, t.date.isoformat(), ACCOUNT_CODE.get(at, 0), float(t.amount), t.mega, t.category, t.rule_id,
             t.description or t.description_raw or "", 1 if raw.get("is_sweep") else 0, 1 if raw.get("is_interest") else 0,
             cc.get("kind"), 1 if cc.get("is_international") else 0,
             [_f(fx.get("original_value")), fx.get("currency"), _f(fx.get("rate"))] if fx else None,
@@ -206,7 +207,7 @@ def _rule_fields(payload: dict) -> dict:
         "pattern": pattern,
         "mega": mega,
         "category": category,
-        "account_type": _choice(payload.get("account_type"), ("BANK", "CREDIT"), "account_type"),
+        "account_type": _choice(payload.get("account_type"), ("BANK", "CREDIT", "BENEFIT"), "account_type"),
         "sign": _choice(payload.get("sign"), ("credit", "debit"), "sign"),
         "is_internal": is_internal,
         "priority": _int(payload.get("priority"), 100),

@@ -89,7 +89,7 @@
 
   P.srcBadge = (t) => t.src === "manual" ? P.chip("à mão", "warn", "categoria escolhida à mão") : t.src === "regra" ? P.chip("regra", "", "regra #" + t.rule) : P.chip("automática", "ghost", "sem regra: classificada automaticamente");
 
-  const isRefundRow = (t) => t.flow === "gasto" && ((t.at === "BANK" && t.a > 0) || (t.at === "CREDIT" && t.a < 0));
+  const isRefundRow = (t) => t.flow === "gasto" && (t.at === "CREDIT" ? t.a < 0 : t.a > 0);
   const loanWho = (t) => (t.m === "emprestimo" && K.catName(t.c) ? K.catLabel(t.m, t.c) : null);
   const FLOWTONE_TXT = { entrou: "pos", voltou: "pos", investido: "acc", emprestimo: "acc", interno: "o-dim" };
   P.txLabel = (t) => {
@@ -114,7 +114,7 @@
     return K.FLOWS[t.flowP] ? K.FLOWS[t.flowP].label : K.catLabel(t.m, t.c);
   };
   const PT_TYPE = { contains: "contém", startswith: "começa com", exact: "é igual a", regex: "segue o padrão" };
-  P.ruleText = (r) => "descrição " + (PT_TYPE[r.pattern_type] || "contém") + ' "' + r.pattern + '"' + (r.account_type ? " · só " + (r.account_type === "BANK" ? "conta" : "cartão") : "") + (r.sign ? " · só " + (r.sign === "debit" ? "saída" : "entrada") : "");
+  P.ruleText = (r) => "descrição " + (PT_TYPE[r.pattern_type] || "contém") + ' "' + r.pattern + '"' + (r.account_type ? " · só " + (K.ACC_LABEL[r.account_type] || r.account_type) : "") + (r.sign ? " · só " + (r.sign === "debit" ? "saída" : "entrada") : "");
   P.conflictText = (cs) => {
     const list = cs.filter((c) => c.rule);
     if (!list.length) return "";
@@ -133,10 +133,10 @@
     }
     tr.append(
       h("td", { class: "o-num o-dim" }, K.dShort(t.d), h("span", { class: "o-yr" }, "/" + t.d.slice(2, 4))),
-      h("td", { class: "o-acc" }, t.at === "BANK" ? "conta" : "cartão"),
+      h("td", { class: "o-acc" }, K.ACC_LABEL[t.at]),
       h("td", { class: "o-desc" }, h("span", null, t.ds), K.fxText(t.fx) ? h("span", { class: "o-fx" }, " " + K.fxText(t.fx)) : null),
       h("td", { class: "o-cat" }, (() => { const l = P.txLabel(t); return l.chip ? P.chip(l.text, l.chip, l.title) : h("span", { class: l.tone || null, title: l.title || null }, l.text); })()),
-      h("td", { class: "o-r" }, P.money(t.at === "BANK" ? t.a : -t.a)),
+      h("td", { class: "o-r" }, P.money(t.at === "CREDIT" ? -t.a : t.a)),
       opts && opts.noSrc ? null : h("td", { class: "o-src" }, P.srcBadge(t)));
     return tr;
   };
@@ -225,7 +225,7 @@
         h("label", null, "tipo", h("select", { on: { change: (e) => { f.pattern_type = e.target.value; upd(); } } }, ["contains", "startswith", "exact", "regex"].map((x) => h("option", { value: x }, PT_TYPE[x])))),
         h("label", { class: "grow" }, "texto", inp("pattern")),
         h("label", null, "ordem (menor decide primeiro)", inp("priority", { type: "number", min: 1, max: 999 })),
-        h("label", null, "vale pra", h("select", { on: { change: (e) => { f.account_type = e.target.value || null; upd(); } } }, h("option", { value: t.at, selected: true }, t.at === "BANK" ? "só conta" : "só cartão"), h("option", { value: "" }, "conta e cartão"))),
+        h("label", null, "vale pra", h("select", { on: { change: (e) => { f.account_type = e.target.value || null; upd(); } } }, h("option", { value: t.at, selected: true }, "só " + K.ACC_LABEL[t.at]), h("option", { value: "" }, "todas as contas"))),
         h("label", null, "sentido", h("select", { on: { change: (e) => { f.sign = e.target.value || null; upd(); } } }, h("option", { value: f.sign, selected: true }, f.sign === "debit" ? "só saída" : "só entrada"), h("option", { value: "" }, "entrada e saída"))),
         prev);
       const catList = h("datalist", { id: dl + "c" });
@@ -255,9 +255,9 @@
       const notSalary = t.flowP === "salario_conta_sua" ? P.btn("não era salário", async () => { const r = await K.categorize([t.id], { mode: "once", mega: "internal", category: "transferencia_propria", is_internal: true }); if (!r.ok) P.toast(ctx, r.why, "err"); else { close(); P.toast(ctx, "não conta mais como salário"); } }, "ghost sm", { disabled: K.S.lock }) : null;
       const where = (m, c) => K.megaLabel(m) + (K.catName(c) && K.catLabel(m, c) !== K.megaLabel(m) ? " / " + K.catLabel(m, c) : "");
       panel.append(
-        h("header", { class: "o-drawer-h" }, h("div", null, h("div", { class: "o-eyebrow" }, t.at === "BANK" ? "conta corrente" : "cartão", " · ", K.dLabel(t.d)), h("h3", null, t.ds)), h("button", { type: "button", class: "o-iconbtn", "aria-label": "fechar", on: { click: close } }, P.icon("x"))),
+        h("header", { class: "o-drawer-h" }, h("div", null, h("div", { class: "o-eyebrow" }, t.at === "BANK" ? "conta corrente" : t.at === "BENEFIT" ? "vale-refeição (Swile)" : "cartão", " · ", K.dLabel(t.d)), h("h3", null, t.ds)), h("button", { type: "button", class: "o-iconbtn", "aria-label": "fechar", on: { click: close } }, P.icon("x"))),
         h("div", { class: "o-drawer-b" },
-          h("div", { class: "o-bigv o-num " + (t.a > 0 === (t.at === "BANK") ? "pos" : "neg") }, K.money(t.at === "BANK" ? t.a : -t.a)),
+          h("div", { class: "o-bigv o-num " + (t.a > 0 === (t.at !== "CREDIT") ? "pos" : "neg") }, K.money(t.at === "CREDIT" ? -t.a : t.a)),
           fx ? h("div", { class: "o-kv" }, h("span", null, "câmbio"), h("span", { class: "o-num" }, fx)) : null,
           docName ? h("div", { class: "o-kv" }, h("span", null, "veio de"), h("button", { type: "button", class: "o-link", on: { click: () => { close(); ctx.openDoc && ctx.openDoc(docName.i); } } }, docName.fn)) : null,
           h("div", { class: "o-kv" }, h("span", null, "conta como"), h("span", { class: "o-row" }, h("span", null, P.countsAs(t)), notSalary)),
@@ -313,7 +313,7 @@
             h("label", { class: "span2" }, "texto da descrição", fi("pattern", { placeholder: "ex.: padaria" })),
             h("label", null, "grupo", sel("mega", P.megaOptions().map((m) => [m, K.megaLabel(m)]))),
             h("label", null, "categoria", fi("category", { placeholder: "ex.: padaria" })),
-            h("label", null, "vale pra", sel("account_type", [["", "conta e cartão"], ["BANK", "só conta"], ["CREDIT", "só cartão"]])),
+            h("label", null, "vale pra", sel("account_type", [["", "todas as contas"], ["BANK", "só conta"], ["CREDIT", "só cartão"], ["BENEFIT", "só vale"]])),
             h("label", null, "sentido", sel("sign", [["", "entrada e saída"], ["debit", "só saída"], ["credit", "só entrada"]])),
             h("label", null, "ordem (número menor decide primeiro: 10 vence 50)", fi("priority", { type: "number", min: 0, max: 999 })),
             h("label", { class: "o-inline span2" }, fi("is_internal", { type: "checkbox", checked: form.is_internal }), " entre suas contas (não é gasto nem renda)"),
@@ -338,7 +338,7 @@
             const tr = h("tr", { class: r.enabled ? "" : "off" },
               h("td", { class: "o-r o-num" }, r.priority),
               h("td", null, h("span", { class: "o-dim" }, (PT_TYPE[r.pattern_type] || "contém") + " "), h("code", null, r.pattern)),
-              h("td", { class: "o-dim" }, [r.account_type === "BANK" ? "conta" : r.account_type === "CREDIT" ? "cartão" : "tudo", r.sign === "debit" ? "saída" : r.sign === "credit" ? "entrada" : null].filter(Boolean).join(" · ")),
+              h("td", { class: "o-dim" }, [r.account_type ? K.ACC_LABEL[r.account_type] || r.account_type : "tudo", r.sign === "debit" ? "saída" : r.sign === "credit" ? "entrada" : null].filter(Boolean).join(" · ")),
               h("td", null, K.megaLabel(r.mega), K.catName(r.category) && K.catLabel(r.mega, r.category) !== K.megaLabel(r.mega) ? " / " + K.catLabel(r.mega, r.category) : ""),
               h("td", { class: "o-r" }, n ? h("button", { type: "button", class: "o-link", on: { click: () => ctx.showTx && ctx.showTx({ rule: r.id }) } }, K.int(n)) : h("span", { class: "o-dim" }, "0")),
               h("td", null, flags),
@@ -378,17 +378,17 @@
       if (st.status === "ok") all = all.filter((x) => x.r.ok);
       wrap.append(
         h("div", { class: "o-kpis tight" },
-          P.kpi({ label: "documentos importados", value: K.int(K.DOCS.length), sub: K.pl(K.DOCS.filter((d) => d.t === "extrato").length, "extrato") + " · " + K.pl(K.DOCS.filter((d) => d.t === "fatura").length, "fatura") }),
+          P.kpi({ label: "documentos importados", value: K.int(K.DOCS.length), sub: K.pl(K.DOCS.filter((d) => d.t === "extrato").length, "extrato") + " · " + K.pl(K.DOCS.filter((d) => d.t === "fatura").length, "fatura") + (K.DOCS.some((d) => d.t === "swile") ? " · " + K.pl(K.DOCS.filter((d) => d.t === "swile").length, "Swile", "Swile") : "") }),
           P.kpi({ label: "não conferem com o PDF", value: K.int(nBad), tone: nBad ? "warn" : "pos", sub: nBad ? "a soma das linhas difere do total impresso" : "tudo confere" })),
         h("div", { class: "o-toolbar" },
-          h("select", { "aria-label": "tipo", on: { change: (e) => { st.type = e.target.value; draw(); } } }, [["", "extratos e faturas"], ["extrato", "só extratos"], ["fatura", "só faturas"]].map(([v, l]) => h("option", { value: v, selected: st.type === v }, l))),
+          h("select", { "aria-label": "tipo", on: { change: (e) => { st.type = e.target.value; draw(); } } }, [["", "todos"], ["extrato", "só extratos"], ["fatura", "só faturas"], ["swile", "só vale-refeição"]].map(([v, l]) => h("option", { value: v, selected: st.type === v }, l))),
           h("select", { "aria-label": "status", on: { change: (e) => { st.status = e.target.value; draw(); } } }, [["", "todos"], ["bad", "só os que não conferem"], ["ok", "só os que conferem"]].map(([v, l]) => h("option", { value: v, selected: st.status === v }, l)))),
         h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense" },
           h("thead", null, h("tr", null, h("th", null, "tipo"), h("th", null, "período"), h("th", { class: "o-r" }, "totais"), h("th", null, "confere?"), h("th", null, "arquivo"))),
           h("tbody", null, all.map(({ d, r }) => h("tr", { class: "o-click", tabindex: 0, on: { click: () => ctx.openDoc(d.i), keydown: (e) => e.key === "Enter" && ctx.openDoc(d.i) } },
-            h("td", null, d.t === "extrato" ? "extrato" : "fatura " + (d.s.card_last4 || "")),
-            h("td", { class: "o-num" }, d.t === "extrato" ? K.mLabel(d.y + "-" + String(d.mo).padStart(2, "0")) : "fecha " + K.dLabel(d.s.posting_date || d.y + "-" + String(d.mo).padStart(2, "0") + "-14")),
-            h("td", { class: "o-r o-num" }, d.t === "extrato" ? K.moneyK(+d.s.opening_balance) + " → " + K.moneyK(+d.s.closing_balance) : K.money(+d.s.total)),
+            h("td", null, d.t === "extrato" ? "extrato" : d.t === "swile" ? "vale-refeição (Swile)" : "fatura " + (d.s.card_last4 || "")),
+            h("td", { class: "o-num" }, d.t === "extrato" ? K.mLabel(d.y + "-" + String(d.mo).padStart(2, "0")) : d.t === "swile" ? K.dShort(d.s.period_from) + " → " + K.dLabel(d.s.period_to) : "fecha " + K.dLabel(d.s.posting_date || d.y + "-" + String(d.mo).padStart(2, "0") + "-14")),
+            h("td", { class: "o-r o-num" }, d.t === "extrato" ? K.moneyK(+d.s.opening_balance) + " → " + K.moneyK(+d.s.closing_balance) : d.t === "swile" ? "saldo " + K.money(+d.s.closing_balance) : K.money(+d.s.total)),
             h("td", null, r.ok ? P.chip("confere", "ok") : P.chip(K.pl(r.bad.length, "soma não bate", "somas não batem"), "warn")),
             h("td", { class: "o-dim o-small" }, d.fn))))))
       );
@@ -402,7 +402,10 @@
     const d = K.DOCS[i];
     const r = K.recon(d);
     const s = d.s;
-    const kv = d.t === "extrato" ? [
+    const kv = d.t === "swile" ? [
+      ["período", K.dLabel(s.period_from) + " → " + K.dLabel(s.period_to)], ["extraído em", K.dLabel(s.extracted_on)], ["carteira", (s.wallets || []).join(", ")],
+      ["benefício recebido", K.money(+s.deposits_total)], ["créditos (benefício e estornos)", K.money(+s.credits_total)], ["débitos", K.money(+s.debits_total)], ["saldo no fim (soma desde zero)", K.money(+s.closing_balance)], ["movimentos", s.n_movements],
+    ] : d.t === "extrato" ? [
       ["período", K.mLong(d.y + "-" + String(d.mo).padStart(2, "0"))], ["saldo inicial (" + K.dLabel(s.opening_date) + ")", K.money(+s.opening_balance)], ["saldo final (" + K.dLabel(s.closing_date) + ")", K.money(+s.closing_balance)],
       ["entradas impressas", K.money(+s.entradas_total)], ["saídas impressas", K.money(+s.saidas_total)], ["foi pro CDB (automático)", K.money(+s.sweep_debit_total)], ["voltou do CDB (automático)", K.money(+s.sweep_credit_total)], ["lançamentos", s.n_transactions],
     ] : [
@@ -412,14 +415,14 @@
     const marker = (t) => [t.sw ? P.chip("CDB automático", "ghost") : null, t.ji ? P.chip("juros", "ghost") : null, t.intl ? P.chip("internacional", "") : null, t.k === "payment" ? P.chip("pagamento", "ok") : null, t.k === "iof" ? P.chip("IOF", "") : null, t.k === "refund" ? P.chip("estorno", "ok") : null];
     return h("div", { class: "o-docdetail" },
       o && o.back ? P.btn(h("span", null, P.icon("back"), " documentos"), o.back, "ghost sm") : null,
-      h("h2", { class: "o-h2" }, d.t === "extrato" ? "extrato de " + K.mLong(d.y + "-" + String(d.mo).padStart(2, "0")) : "fatura que fechou em " + K.dLabel(s.posting_date), " ", r.ok ? P.chip("confere com o PDF", "ok") : P.chip("não confere", "warn")),
+      h("h2", { class: "o-h2" }, d.t === "extrato" ? "extrato de " + K.mLong(d.y + "-" + String(d.mo).padStart(2, "0")) : d.t === "swile" ? "vale-refeição Swile, " + K.dLabel(s.period_from) + " → " + K.dLabel(s.period_to) : "fatura que fechou em " + K.dLabel(s.posting_date), " ", r.ok ? P.chip("confere com o PDF", "ok") : P.chip("não confere", "warn")),
       h("div", { class: "o-dim o-small" }, d.fn),
       h("div", { class: "o-two" },
         h("section", { class: "o-panel" }, h("h4", null, "o que o PDF diz"), h("dl", { class: "o-dl" }, kv.map(([k, v]) => [h("dt", null, k), h("dd", { class: "o-num" }, v)]))),
         h("section", { class: "o-panel" }, h("h4", null, "soma das linhas × o que o PDF imprime"),
           h("div", { class: "o-recon" }, r.rows.map((x) => h("div", { class: "o-reconrow " + (x.ok === false ? "bad" : "ok") },
             h("span", { class: "o-dot " + (x.ok === false ? "err" : "ok") }), h("span", { class: "grow" }, x.label, x.hint ? h("div", { class: "o-dim o-small" }, x.hint) : null),
-            h("span", { class: "o-num" }, K.money(x.computed)), x.ok === false ? h("span", { class: "o-num o-dim" }, "PDF " + K.money(x.expected) + " · dif. " + K.money(x.diff)) : null))))),
+            h("span", { class: "o-num" }, x.unit === "n" ? K.int(x.computed) : K.money(x.computed)), x.ok === false ? h("span", { class: "o-num o-dim" }, "PDF " + (x.unit === "n" ? K.int(x.expected) + " · dif. " + K.int(x.diff) : K.money(x.expected) + " · dif. " + K.money(x.diff))) : null))))),
       h("h4", null, K.pl(r.txs.length, "lançamento") + " deste documento"),
       h("div", { class: "o-scrollx" }, h("table", { class: "o-table dense" },
         h("thead", null, h("tr", null, h("th", null, "data"), h("th", null, "descrição"), h("th", null, "categoria"), h("th", { class: "o-r" }, "valor"), h("th", { class: "o-r", title: "saldo da conta depois do lançamento. O CDB automático deixa a conta em R$ 1 (R$ 10 até jan/2024) e guarda o resto no CDB" }, "saldo"), h("th", null, "tipo"))),
@@ -588,14 +591,15 @@
       for (const m of rg.months) { const ag = K.agg(m); for (const [k, v] of Object.entries(ag.byMega)) out[k] = (out[k] || 0) + v; for (const [k, v] of Object.entries(ag.byCat)) sub[k] = (sub[k] || 0) + v; }
       const salario = rg.months.reduce((s2, m) => { const f = K.agg(m).flows; return s2 + (f.salario || 0) + (f.salario_conta_sua || 0); }, 0);
       const outras = rg.entrouP - salario;
-      const catSum = Object.values(out).reduce((x, y) => x + y, 0);
+      const catSum = Object.values(out).reduce((x, y) => x + y, 0) - rg.vale;
       const terms = [
         { id: "inv", label: rg.investLiq >= 0 ? "investiu" : "voltou dos investimentos", v: rg.investLiq, kind: "inv" },
         { id: "emp", label: rg.emprestLiq >= 0 ? "emprestou" : "te devolveram empréstimos", v: rg.emprestLiq, kind: "inv" },
         { id: "card", label: rg.gastou - catSum >= 0 ? "fatura paga de compras anteriores" : "compras no cartão ainda não pagas", v: rg.gastou - catSum, kind: "exp" },
         { id: "sav", label: rg.saldoVar >= 0 ? "saldo da conta subiu" : "saiu do saldo da conta", v: rg.saldoVar - rg.outrosInt, kind: rg.saldoVar >= 0 ? "sav" : "def" },
+        { id: "valesav", label: rg.valeIn - rg.vale >= 0 ? "ficou no saldo do vale" : "saiu do saldo do vale", v: rg.valeIn - rg.vale, kind: rg.valeIn - rg.vale >= 0 ? "sav" : "def" },
       ];
-      const left = [{ id: "in:salario", label: "salário", v: salario, kind: "in" }, { id: "in:outras", label: "outras entradas", v: outras, kind: "in" }, { id: "in:rend", label: "rendimento do CDB", v: rg.rendP, kind: "in" }].filter((n) => n.v > 0.5);
+      const left = [{ id: "in:salario", label: "salário", v: salario, kind: "in" }, { id: "in:outras", label: "outras entradas", v: outras, kind: "in" }, { id: "in:rend", label: "rendimento do CDB", v: rg.rendP, kind: "in" }, { id: "in:vale", label: "vale-refeição", v: rg.valeIn, kind: "in" }].filter((n) => n.v > 0.5);
       let right = Object.entries(out).filter(([, v]) => v > 0.5).sort((x, y) => y[1] - x[1]).map(([k, v]) => ({ id: "exp:" + k, mega: k, label: K.megaLabel(k), v, kind: K.DARK.includes(k) ? "dark" : "exp" }));
       const negCats = Object.entries(out).filter(([, v]) => v < -0.5).reduce((x, [, v]) => x - v, 0);
       if (negCats) left.push({ id: "in:devol", label: "devoluções de compras", v: negCats, kind: "in" });
@@ -694,7 +698,7 @@
         F.preset === "custom" ? h("span", { class: "o-dates" }, h("input", { type: "date", value: F.from || "", "aria-label": "de", on: { change: (e) => { F.from = e.target.value; onChange(); } } }), "→", h("input", { type: "date", value: F.to || "", "aria-label": "até", on: { change: (e) => { F.to = e.target.value; onChange(); } } })) : null,
         h("span", { class: "o-dim o-small o-fnote" }, F.preset === "custom" ? "" : K.presetRange(F.preset, K.S.month).label + (K.latestDate() ? " · último dado: " + K.dLabel(K.latestDate()) : ""))),
       o.noSearch ? null : h("div", { class: "o-fgroup grow" }, q),
-      chips([["conta", "conta corrente"], ["cartao", "cartão"]], "acc", "conta"),
+      chips([["conta", "conta corrente"], ["cartao", "cartão"], ["vale", "vale-refeição"]], "acc", "conta"),
       o.flows ? chips([["gasto", "gastos"], ["salario", "salário"], ["renda_outra", "outras entradas"], ["rendimento", "rendimento"], ["cripto", "cripto"], ["corretora", "corretora"], ["conta_sua_saida", "pra sua conta em outro banco"], ["conta_sua_entrada", "da sua conta em outro banco"], ["voltou", "voltou dos investimentos"], ["emprestou", "emprestou"], ["devolveram", "te devolveram"], ["fatura_paga", "fatura paga"]], "flows", "fluxo") : null,
       o.megas === false ? null : h("div", { class: "o-fgroup" }, h("span", { class: "o-flabel" }, "grupo"), h("select", { "aria-label": "grupo", on: { change: (e) => { F.megas = e.target.value ? [e.target.value] : []; onChange(); } } }, h("option", { value: "" }, "todos"), [...new Set(K.TX.map((t) => t.m))].sort().map((m) => h("option", { value: m, selected: (F.megas || [])[0] === m }, K.megaLabel(m))))),
       h("label", { class: "o-inline" }, h("input", { type: "checkbox", checked: !!F.internal, on: { change: (e) => { F.internal = e.target.checked; onChange(); } } }), " mostrar transferências entre suas contas e pagamentos de fatura"),

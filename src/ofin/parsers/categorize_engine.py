@@ -134,7 +134,24 @@ async def classify_tx(
         cat = classify_fatura(desc, category_hint=fatura_category_hint, is_international=is_international)
         mega = _legacy_mega_for(cat, False, False, False)
         return mega, cat, False, None
+    elif account_type == "BENEFIT":
+        return _classify_benefit(desc, desc_norm, sign)
     return "outros", "outros", False, None
+
+
+def _classify_benefit(desc: str, desc_norm: str, sign: str) -> tuple[str, str, bool, int | None]:
+    # The Swile "Refeição e Alimentação" wallet can only be spent on food, so a
+    # merchant the card classifier doesn't know is still food, never "outros".
+    if sign == "credit":
+        if "estorno" in desc_norm:
+            return "alimentacao", "alimentacao", False, None
+        return "renda", "vale_refeicao", False, None
+    if desc_norm.startswith("99food"):
+        return "alimentacao", "delivery", False, None
+    cat = classify_fatura(desc, category_hint=None, is_international=False)
+    if _legacy_mega_for(cat, False, False, False) == "alimentacao":
+        return "alimentacao", cat, False, None
+    return "alimentacao", "alimentacao", False, None
 
 
 async def apply_rules_to_all(

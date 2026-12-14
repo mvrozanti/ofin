@@ -87,6 +87,31 @@ No mesmo box **documentos** ficam também:
 
 ---
 
+## Swile — vale-refeição (PDF)
+
+O ofin entende o PDF "Swile – Extrato" (colunas: ID de movimentação, data e
+hora, valor, crédito/débito, carteira, descrição). Um PDF pode cobrir vários
+meses; baixar de novo um período que se sobrepõe ao anterior é seguro: cada
+movimento entra uma vez só, pelo ID do Swile.
+
+### O que fazer com o arquivo
+1. Salvar em `~/Documents/fin/` como `Swile_Extrato_<de>_<até>.pdf`
+   (ex.: `Swile_Extrato_2026-01-01_2026-12-13.pdf`).
+2. Rodar `bash ~/Projects/ofin/scripts/sync-import.sh`.
+
+### Como entra no ofin
+- Conta própria, tipo **vale** (`BENEFIT`): não passa pela conta Itaú, então
+  não mexe em "entrou / gastou / saldo da conta" (que continuam batendo com o
+  extrato).
+- Os gastos entram em **categorias** (alimentação), como as compras do
+  cartão; a aba categorias do mês diz quanto foi pago com o vale.
+- Crédito sem descrição = benefício depositado (`vale-refeição recebido`);
+  `ESTORNO` abate a compra de mesmo valor.
+- O PDF não imprime saldo: o saldo do vale é a soma dos movimentos a partir de
+  zero, e o import avisa se essa soma ficar negativa.
+
+---
+
 ## Binance — snapshot de saldo
 
 ### Onde conseguir
@@ -147,7 +172,7 @@ No mesmo box **documentos** ficam também:
 
 ## Registro no ofin
 
-1. PDFs (extrato + fatura) → colocar em `~/Documents/fin/` e rodar
+1. PDFs (extrato + fatura + Swile) → colocar em `~/Documents/fin/` e rodar
    `bash ~/Projects/ofin/scripts/sync-import.sh` (um único comando importa
    tudo que é novo; conferir warnings em `/documents`).
 2. Snapshots + empréstimos → `/savings`.

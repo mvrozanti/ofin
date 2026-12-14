@@ -22,7 +22,7 @@ def _short_summary(report: dict) -> str:
     by_sev = report.get("warnings_by_severity", {})
     return (
         f"docs total={report.get('total_pdfs')} "
-        f"extrato={by_doc.get('extrato', 0)} fatura={by_doc.get('fatura', 0)} unknown={by_doc.get('unknown', 0)}  "
+        f"extrato={by_doc.get('extrato', 0)} fatura={by_doc.get('fatura', 0)} swile={by_doc.get('swile', 0)} unknown={by_doc.get('unknown', 0)}  "
         f"warn err={by_sev.get('error', 0)} warn={by_sev.get('warn', 0)} info={by_sev.get('info', 0)}"
     )
 
@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
                     period = f"{summ.get('period_year')}-{int(summ.get('period_month') or 0):02d}"
                 elif d.get("doc_type") == "fatura":
                     period = summ.get("posting_date") or ""
+                elif d.get("doc_type") == "swile":
+                    period = f"{summ.get('period_from')}..{summ.get('period_to')}"
                 print(f"  {d.get('doc_type', '?'):8s} {period:12s}  err={err} warn={warn}  {name}")
         return 0
 

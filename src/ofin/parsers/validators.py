@@ -171,3 +171,32 @@ def validate_fatura(result) -> list[Warning_]:
             )
 
     return out
+
+
+def validate_swile(result) -> list[Warning_]:
+    s = result.summary
+    out: list[Warning_] = []
+    if s.n_movements != s.n_descriptions:
+        out.append(
+            Warning_(
+                SEVERITY_ERROR,
+                "swile.colunas_desalinhadas",
+                f"{s.n_movements} movimentos mas {s.n_descriptions} descrições: o PDF imprime as duas colunas em páginas separadas e elas são pareadas pela ordem",
+                diff={"movements": s.n_movements, "descriptions": s.n_descriptions},
+            )
+        )
+    if s.min_running_balance < 0:
+        out.append(
+            Warning_(
+                SEVERITY_WARN,
+                "swile.saldo_anterior",
+                f"o saldo corrido chega a {s.min_running_balance}: havia saldo antes de {s.period_from} que o PDF não mostra",
+                diff={"min_running_balance": str(s.min_running_balance)},
+            )
+        )
+    seen: set[str] = set()
+    for t in result.transactions:
+        if t.movement_id in seen:
+            out.append(Warning_(SEVERITY_ERROR, "swile.id_repetido", f"movimento {t.movement_id} aparece duas vezes", raw_line=t.raw_line))
+        seen.add(t.movement_id)
+    return out

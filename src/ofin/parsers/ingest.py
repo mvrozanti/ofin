@@ -12,16 +12,19 @@ from .extrato_itau_v1 import parse_extrato
 from .fatura_itau_v1 import parse_fatura
 from .pdf import pdftotext_layout
 from .registry import detect_document_type
+from .swile_v1 import parse_swile
 from .validators import (
     Warning_,
     validate_extrato,
     validate_fatura,
+    validate_swile,
 )
 
 ACCOUNT_CHECKING_ID = "itau-checking-17236-5"
 ACCOUNT_CREDIT_ID = "itau-credit-platinum-9132"
 ITEM_CHECKING_ID = "itau-pdf-checking"
 ITEM_CREDIT_ID = "itau-pdf-credit"
+ACCOUNT_SWILE_ID = "swile-refeicao-alimentacao"
 
 
 def _jsonable(v):
@@ -56,6 +59,11 @@ def ingest_path(pdf_path: str | Path) -> dict:
         warnings = validate_fatura(parsed)
         text = pdftotext_layout(pdf_path)
         return _fatura_report(p, parsed, warnings, doc_id, file_sha256, parser_version, fingerprint, len(data), text)
+
+    if doc_type == "swile":
+        parsed = parse_swile(pdf_path)
+        warnings = validate_swile(parsed)
+        return _swile_report(p, parsed, warnings, doc_id, file_sha256, parser_version, fingerprint, len(data))
 
     return {
         "source_path": str(p),
@@ -191,6 +199,34 @@ def _fatura_report(p, parsed, warnings, doc_id, sha, version, fp, size, raw_text
     }
 
 
+def _swile_report(p, parsed, warnings, doc_id, sha, version, fp, size):
+    return {
+        "source_path": str(p),
+        "doc_type": "swile",
+        "issuer": "swile",
+        "parser_version": version,
+        "fingerprint": fp,
+        "doc_id": doc_id,
+        "file_sha256": sha,
+        "file_size": size,
+        "account_id": ACCOUNT_SWILE_ID,
+        "summary": _jsonable(asdict(parsed.summary)),
+        "transactions": [
+            {
+                "movement_id": t.movement_id,
+                "date": t.when.isoformat(),
+                "at": t.at.isoformat(),
+                "amount": str(t.amount),
+                "wallet": t.wallet,
+                "description": t.description,
+                "raw_line": t.raw_line,
+            }
+            for t in parsed.transactions
+        ],
+        "warnings": [_w_to_dict(w) for w in warnings],
+    }
+
+
 def _w_to_dict(w: Warning_) -> dict:
     return {
         "severity": w.severity,
@@ -206,7 +242,7 @@ def dry_run_dir(directory: str | Path) -> dict:
     d = Path(directory)
     pdfs = sorted(d.glob("*.pdf"))
     docs = []
-    counts = {"extrato": 0, "fatura": 0, "unknown": 0}
+    counts = {"extrato": 0, "fatura": 0, "swile": 0, "unknown": 0}
     sev_counts = {"error": 0, "warn": 0, "info": 0}
     for pdf in pdfs:
         try:
