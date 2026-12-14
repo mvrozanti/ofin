@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     forwarded_host: str = "ofin.mvr.ac"
     auth_cache_ttl: int = 30
     auth_portal: str = "https://auth.mvr.ac"
+    ask_url: str = ""
 
 
 @lru_cache

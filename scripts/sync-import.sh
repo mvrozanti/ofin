@@ -21,4 +21,4 @@ ssh "$VPS" "cd /home/opc/ofin && docker compose run --rm -v $INBOX:/inbox:ro ofi
 echo "→ auditoria do banco (duplicatas, cadeia de saldos, conciliação das faturas)"
 ssh "$VPS" "cd /home/opc/ofin && docker compose run --rm ofin python -m scripts.audit"
 
-echo "✓ pronto. Confira /documents e o dashboard."
+echo "✓ pronto. Confira em https://ofin.mvr.ac/dados."

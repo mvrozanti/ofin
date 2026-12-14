@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import re
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -8,8 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,9 +28,7 @@ from ..models import (
 from ..parsers.categorize_engine import apply_rules_to_all
 
 router = APIRouter()
-templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
-STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-templates.env.globals["asset_v"] = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(STATIC_DIR.glob("*")) if f.is_file())).hexdigest()[:12]
+WEBDIST = Path(__file__).resolve().parent.parent / "webdist"
 
 PLAN_KINDS = {
     "cdb": ("plan_cdb_monthly", "CDB por mês"),
@@ -45,7 +41,10 @@ ACCOUNT_CODE = {"BANK": 0, "CREDIT": 1, "BENEFIT": 2}
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 SNAP_SOURCE_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 MONEY_MAX = Decimal("1e16")
-APP_PATHS = ("/m/{month}", "/caixa", "/lancamentos", "/fluxo", "/documentos", "/documentos/{doc_id}", "/regras")
+APP_PATHS = (
+    "/perguntas", "/perguntas/{qid}", "/pergunte", "/lancamentos", "/dados", "/dados/regras",
+    "/dados/documentos/{doc_id}", "/sql",
+)
 
 
 def _authed(request: Request) -> bool:
@@ -71,24 +70,32 @@ def _f(v) -> float | None:
     return None if v is None else float(v)
 
 
-def _shell(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse("app.html", {"request": request})
+async def _shell(request: Request):
+    index = WEBDIST / "index.html"
+    if not index.is_file():
+        return HTMLResponse("<!doctype html><title>ofin</title><p>a interface não foi compilada: rode <code>npm run build</code> em web/</p>", status_code=503)
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/", include_in_schema=False)
 async def home(request: Request):
-    return _shell(request)
+    return await _shell(request)
 
 
 for _p in APP_PATHS:
     router.add_api_route(_p, _shell, methods=["GET"], response_class=HTMLResponse, include_in_schema=False)
 
+# Every URL the earlier UIs printed keeps working: each lands on the question or tab that took its place.
 LEGACY = {
     "/transactions": "/lancamentos",
-    "/sankey": "/fluxo",
-    "/savings": "/fluxo",
-    "/rules": "/regras",
-    "/documents": "/documentos",
+    "/sankey": "/perguntas/fluxo",
+    "/savings": "/perguntas/fluxo",
+    "/fluxo": "/perguntas/fluxo",
+    "/caixa": "/perguntas/pendencias",
+    "/rules": "/dados/regras",
+    "/regras": "/dados/regras",
+    "/documents": "/dados",
+    "/documentos": "/dados",
 }
 
 
@@ -104,8 +111,16 @@ for _src, _dst in LEGACY.items():
 
 
 @router.get("/documents/{doc_id}", include_in_schema=False)
+@router.get("/documentos/{doc_id}", include_in_schema=False)
 async def legacy_document(doc_id: str):
-    return RedirectResponse(f"/documentos/{doc_id}", status_code=308)
+    return RedirectResponse(f"/dados/documentos/{doc_id}", status_code=308)
+
+
+@router.get("/m/{month}", include_in_schema=False)
+async def legacy_month(month: str):
+    if not MONTH_RE.match(month):
+        raise HTTPException(404)
+    return RedirectResponse(f"/perguntas/fechou?m={month}", status_code=308)
 
 
 @router.get("/api/bundle")

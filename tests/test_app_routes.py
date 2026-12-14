@@ -29,11 +29,12 @@ def test_month_key_validation():
     assert not MONTH_RE.match("26-10")
 
 
-def test_old_pages_redirect_to_new_tabs():
+def test_old_pages_redirect_to_what_replaced_them():
     assert LEGACY["/transactions"] == "/lancamentos"
-    assert LEGACY["/sankey"] == LEGACY["/savings"] == "/fluxo"
-    assert LEGACY["/rules"] == "/regras"
-    assert LEGACY["/documents"] == "/documentos"
+    assert LEGACY["/sankey"] == LEGACY["/savings"] == LEGACY["/fluxo"] == "/perguntas/fluxo"
+    assert LEGACY["/rules"] == LEGACY["/regras"] == "/dados/regras"
+    assert LEGACY["/documents"] == LEGACY["/documentos"] == "/dados"
+    assert LEGACY["/caixa"] == "/perguntas/pendencias"
 
 
 def test_plan_kinds_are_unique():

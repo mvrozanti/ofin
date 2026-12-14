@@ -1,0 +1,101 @@
+.viz { position: relative; min-width: 0; display: grid; gap: var(--space-2); }
+.viz svg { display: block; overflow: visible; }
+.viz-axis-title { fill: var(--text-ghost); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.viz-tick { fill: var(--viz-label); font-family: var(--font-mono); font-size: 10.5px; }
+.viz-grid { stroke: var(--viz-grid); stroke-width: 1; }
+.viz-zero { stroke: var(--viz-base); stroke-width: 1; }
+.viz-hit { fill: transparent; }
+.viz-col.is-click { cursor: pointer; }
+.viz-col:hover .viz-hit { fill: var(--accent-faint); }
+.viz-col.is-current .viz-hit { fill: var(--accent-subtle); }
+.viz-col.is-faint .viz-bar { opacity: 0.45; }
+.viz-bar { transition: opacity var(--dur-fast); }
+.viz-in { fill: var(--viz-in); background: var(--viz-in); }
+.viz-out { fill: var(--viz-out); background: var(--viz-out); }
+.viz-inv { fill: var(--viz-inv); background: var(--viz-inv); }
+.viz-card { fill: var(--viz-card); background: var(--viz-card); }
+.viz-hl { fill: var(--viz-hit); background: var(--viz-hit); }
+.viz-warn { fill: var(--viz-warn); background: var(--viz-warn); }
+.viz-base { fill: var(--viz-base); background: var(--viz-base); }
+.viz-muted { fill: var(--viz-muted); background: var(--viz-muted); }
+.viz-avg { stroke: var(--text-muted); stroke-dasharray: 4 4; stroke-width: 1.2; }
+.viz-avg-t { fill: var(--text-muted); font-family: var(--font-mono); font-size: 10.5px; paint-order: stroke; stroke: var(--surface-panel); stroke-width: 3px; }
+.viz-rate { fill: none; stroke: var(--viz-hit); stroke-width: 1.8; }
+.viz-line { fill: none; stroke: var(--viz-hit); stroke-width: 1.8; }
+.viz-area { fill: var(--accent-faint); }
+.viz-floor { stroke: var(--viz-warn); stroke-dasharray: 5 4; stroke-width: 1.2; }
+.viz-ev line { stroke: var(--viz-base); stroke-width: 1; }
+.viz-ev circle { fill: var(--viz-base); }
+.viz-ev.salario circle { fill: var(--viz-in); }
+.viz-ev.investido circle, .viz-ev.voltou circle { fill: var(--viz-inv); }
+.viz-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.viz-avg-sw { height: 0; border-top: 1.5px dashed var(--text-muted); border-radius: 0; }
+.viz-rate-sw { height: 2px; background: var(--viz-hit); }
+.viz-legend i { width: 10px; height: 10px; }
+.viz-legend i.viz-avg-sw { height: 0; }
+.viz-legend i.viz-rate-sw { height: 2px; }
+.viz-tip { position: fixed; z-index: 80; pointer-events: none; background: var(--surface-card); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); box-shadow: var(--shadow-pop); display: grid; gap: 2px; max-width: 260px; }
+.viz-tip .row { gap: var(--space-2); flex-wrap: nowrap; }
+
+.hbars { display: grid; gap: 2px; }
+.hbar { display: grid; grid-template-columns: minmax(120px, 34%) minmax(0, 1fr) 72px; gap: var(--space-3); align-items: center; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; text-align: left; color: inherit; }
+.hbar.is-click:hover { background: var(--accent-faint); }
+.hbar:disabled { cursor: default; }
+.hbar-l { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); align-items: baseline; min-width: 0; }
+.hbar-name { font-size: var(--text-base); }
+.hbar-sub { font-size: var(--text-xs); width: 100%; }
+.hbar-track { position: relative; height: 10px; border-radius: 3px; background: var(--surface-inset); }
+.hbar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; display: block; }
+.hbar-ref { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-headline); border-radius: 1px; }
+.hbar-v { text-align: right; font-size: var(--text-base); }
+
+.spark { display: block; }
+.spark-a { fill: var(--accent-faint); }
+.spark-l { fill: none; stroke: var(--viz-hit); stroke-width: 1.4; }
+
+.heat { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.heat-h { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-ghost); text-align: center; }
+.heat-c { display: grid; gap: 2px; align-content: start; min-height: 46px; padding: 4px 6px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-inset); text-align: left; font-size: var(--text-xs); color: var(--text-muted); }
+.heat-c.l1 { background: var(--viz-mag-1); }
+.heat-c.l2 { background: var(--viz-mag-2); color: var(--text-headline); }
+.heat-c.l3 { background: var(--viz-mag-3); color: var(--on-accent); }
+.heat-c.l4 { background: var(--viz-mag-4); color: var(--on-accent); }
+.heat-c.is-current { outline: 2px solid var(--text-headline); }
+.heat-v { font-size: 10px; }
+
+.wf { display: grid; gap: 3px; }
+.wf-row { display: grid; grid-template-columns: minmax(130px, 36%) minmax(0, 1fr) 116px; gap: var(--space-3); align-items: center; padding: 4px var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; text-align: left; color: inherit; }
+.wf-row:not(:disabled):hover { background: var(--accent-faint); }
+.wf-row:disabled { cursor: default; }
+.wf-row.is-total .wf-l { color: var(--text-headline); font-weight: 600; }
+.wf-l { font-size: var(--text-sm); color: var(--text-muted); }
+.wf-bar { position: relative; height: 12px; }
+.wf-bar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; display: block; }
+.wf-v { text-align: right; font-size: var(--text-sm); }
+
+.sankey .sk-link { fill: none; stroke-opacity: 0.32; stroke: var(--viz-base); transition: stroke-opacity var(--dur-fast); }
+.sankey .sk-link:hover { stroke-opacity: 0.55; }
+.sankey .sk-link.in { stroke: var(--viz-in); }
+.sankey .sk-link.exp, .sankey .sk-link.sub { stroke: var(--viz-out); }
+.sankey .sk-link.dark { stroke: var(--viz-warn); }
+.sankey .sk-link.inv { stroke: var(--viz-inv); }
+.sankey .sk-link.card { stroke: var(--viz-card); }
+.sankey .sk-link.sav { stroke: var(--viz-hit); }
+.sankey .sk-link.def { stroke: var(--viz-warn); }
+.sk-node rect { fill: var(--viz-base); }
+.sk-node.in rect { fill: var(--viz-in); }
+.sk-node.exp rect, .sk-node.sub rect { fill: var(--viz-out); }
+.sk-node.dark rect, .sk-node.def rect { fill: var(--viz-warn); }
+.sk-node.inv rect { fill: var(--viz-inv); }
+.sk-node.card rect { fill: var(--viz-card); }
+.sk-node.sav rect, .sk-node.mid rect { fill: var(--viz-hit); }
+.sk-node text { fill: var(--text-body); font-size: 12px; paint-order: stroke; stroke: var(--surface-panel); stroke-width: 3px; stroke-linejoin: round; }
+.sk-node .sk-v { fill: var(--text-ghost); font-size: 11px; }
+.sk-node.is-click { cursor: pointer; }
+.sk-node.is-click:hover text { fill: var(--accent); }
+
+@media (max-width: 600px) {
+  .hbar { grid-template-columns: minmax(96px, 40%) minmax(0, 1fr) 64px; gap: var(--space-2); }
+  .wf-row { grid-template-columns: minmax(100px, 42%) minmax(0, 1fr) 92px; gap: var(--space-2); }
+  .sk-node text { font-size: 10.5px; }
+}

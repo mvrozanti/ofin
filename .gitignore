@@ -10,3 +10,6 @@ __pycache__/
 build/
 dist/
 tests/fixtures/*.pdf
+web/node_modules
+web/tsconfig.tsbuildinfo
+src/ofin/webdist

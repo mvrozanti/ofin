@@ -1,0 +1,14 @@
+.sqlnb { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-5); padding: var(--space-5) var(--space-6) var(--space-7); max-width: 1480px; align-items: start; }
+.sql-editor .cm-editor { min-height: 140px; }
+.sqlnb-name { max-width: 200px; }
+.sqlnb-side { position: sticky; top: var(--space-5); max-height: calc(100dvh - 120px); overflow-y: auto; }
+.sqlnb-ex { text-align: left; border: 1px solid var(--border-default); background: var(--surface-card); border-radius: var(--radius-md); padding: 6px 10px; font-size: var(--text-sm); color: var(--text-muted); }
+.sqlnb-ex:hover { border-color: var(--accent); color: var(--text-headline); }
+.sqlnb-t summary { cursor: pointer; font-size: var(--text-sm); }
+.sqlnb-t ul { margin: var(--space-2) 0 0; padding-left: 1em; display: grid; gap: 4px; font-size: var(--text-sm); }
+.sql-result { max-height: 520px; overflow: auto; }
+.sql-result .tbl th { position: sticky; top: 0; background: var(--surface-panel); }
+@media (max-width: 1000px) {
+  .sqlnb { grid-template-columns: 1fr; padding: var(--space-3); }
+  .sqlnb-side { position: static; max-height: none; }
+}

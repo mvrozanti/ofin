@@ -16,7 +16,7 @@ from .db import engine, session
 from .models import Base
 from .parsers.categorize_engine import apply_rules_to_all
 from .parsers.seed_rules import migrate_seed_rules, seed_default_rules
-from .routes import api, app as app_routes, wealth
+from .routes import api, app as app_routes, ask, wealth
 
 structlog.configure(
     wrapper_class=structlog.make_filtering_bound_logger(getattr(logging, settings().log_level.upper(), logging.INFO)),
@@ -50,13 +50,14 @@ app = FastAPI(title="ofin", version="0.2.0", lifespan=lifespan)
 
 
 _PRIVATE_OPEN_PATHS = ("/healthz", "/login", "/logout")
+_PUBLIC_PREFIXES = ("/static/", "/assets/")
 
 
 @app.middleware("http")
 async def private_guard(request: Request, call_next):
     if settings().private:
         path = request.url.path
-        if not (path in _PRIVATE_OPEN_PATHS or path.startswith("/static/")):
+        if not (path in _PRIVATE_OPEN_PATHS or path.startswith(_PUBLIC_PREFIXES)):
             auth = getattr(request.state, "auth", None)
             if not (auth and auth.authed):
                 cfg = settings()
@@ -86,7 +87,7 @@ async def read_only_guard(request: Request, call_next):
 
 @app.middleware("http")
 async def auth_probe_mw(request: Request, call_next):
-    if request.url.path in ("/healthz", "/readonly") or request.url.path.startswith("/static/"):
+    if request.url.path in ("/healthz", "/readonly") or request.url.path.startswith(_PUBLIC_PREFIXES):
         request.state.auth = AuthState()
     else:
         cookie = request.headers.get("cookie", "")
@@ -96,10 +97,14 @@ async def auth_probe_mw(request: Request, call_next):
 
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+ASSETS = Path(__file__).resolve().parent / "webdist" / "assets"
+if ASSETS.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets")
 
 app.include_router(app_routes.router)
 app.include_router(api.router)
 app.include_router(wealth.router)
+app.include_router(ask.router)
 
 
 @app.get("/readonly")

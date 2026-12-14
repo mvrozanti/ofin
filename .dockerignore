@@ -1,0 +1,6 @@
+.git
+.venv
+web/node_modules
+web/tsconfig.tsbuildinfo
+src/ofin/webdist
+**/__pycache__

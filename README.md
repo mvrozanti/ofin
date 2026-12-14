@@ -1,68 +1,79 @@
 # ofin
 
-Self-hosted dashboard for m's Brazilian financial life, backed by
-[Pluggy](https://pluggy.ai). Pulls accounts / transactions / credit-card
-bills / investments from Brazilian banks via Pluggy's aggregator API,
-caches them in Postgres, renders a server-side dashboard with PT-BR
-categorization, monthly cashflow, top merchants, and PIX in/out.
+Personal finance for one person, built from the PDFs the bank already gives you: the Itaú
+statement (extrato), the credit card bills (faturas) and the Swile meal-card statement. It runs
+at https://ofin.mvr.ac behind Authelia.
 
-Lives at https://ofin.mvr.ac (Authelia-gated).
+The page is organised like Chess Lens: a short sidebar, and a **Perguntas** tab where each
+question is one unit with one answer. Every unit shows the answer in a sentence, the number
+with its unit and what it is based on, a chart, an ⓘ saying how it is computed, and three
+views: the answer, month by month, and the transactions that make the number.
 
-## Stack
+| Section | What it is |
+|---|---|
+| Perguntas | 15 questions: did the month close well, where the money went, am I on plan, can I trust the numbers, what is left to do, cost of living, savings rate, what repeats every month, who owes me, … |
+| Pergunte | Ask in Portuguese. The desktop's Claude writes SQL, the page runs it on its own copy of the data and Claude words the answer. |
+| Lançamentos | Every transaction, with filters, saved views, CSV, bulk categorisation and the drawer that explains and edits one. |
+| Dados | Which PDFs are in, which are missing, whether each one adds up to what it prints, and the category rules. |
+| SQL | A read-only notebook over the same tables Pergunte uses. |
 
-- **Backend**: FastAPI + SQLAlchemy 2.x async + asyncpg
-- **DB**: PostgreSQL 16
-- **Frontend**: one page (`templates/app.html`) + vanilla JS in `static/` (`kernel.js` engines, `parts.js` components, `app.js` the month sheet and tabs), fed by `GET /api/bundle`; colours follow the desktop wallpaper via `theme.css`/`theme.js` (`--mv-*` tokens)
-- **Sync**: APScheduler (12h) + webhook receiver (`/webhook/pluggy`)
-- **Container**: `python:3.12-slim`
+## How it fits together
+
+```
+~/Documents/fin/*.pdf ──scripts/sync-import.sh──► parsers ──► Postgres (VPS)
+                                                                 │
+                                         GET /api/bundle (everything, one JSON)
+                                                                 │
+web/ (React)  kernel/kernel.ts classifies every transaction and computes the months
+              ├─ Perguntas, Lançamentos, Dados read the kernel
+              └─ SQL and Pergunte query sql/db.ts: SQLite (WASM) built in the page from the kernel
+                                     │
+              POST /api/ask ──► routes/ask.py ──► ofin-ask on the desktop (tailnet) ──► claude -p
+```
+
+The numbers live in one place, `web/src/kernel/kernel.ts`. It is a line-for-line port of the
+earlier browser kernel, and `web/test/golden.test.ts` runs both on the same data and fails on any
+difference. Money figures shown next to the bank balance come from the extrato's cash and close to
+the cent with the balance the bank prints; the card is counted by purchase date only in views
+that say so. There is no summed net worth on purpose: it can never be complete, so it would lie.
 
 ## Layout
 
 ```
-src/ofin/
-  main.py          FastAPI app, lifespan
-  config.py        pydantic-settings (env vars)
-  db.py            async engine + session factory
-  models.py        Item / Account / Transaction / Investment / Webhook
-  pluggy.py        REST client (auth cache, cursor pagination)
-  sync.py          upsert + per-item / full sync
-  scheduler.py     APScheduler 12h job
-  analyzer.py      cashflow / by_category / by_merchant / pix_volumes
-  routes/pages.py  Jinja-rendered dashboard / items / transactions
-  routes/api.py    JSON: connect-token, items CRUD, force-sync
-  routes/webhook.py POST /webhook/pluggy (HMAC verify)
-  templates/       base, dashboard, connect, items, transactions
-  static/styles.css
+src/ofin/            FastAPI app: the JSON API, the importers and the rules engine
+  parsers/           Itaú extrato and fatura, Swile; categorisation rules
+  routes/app.py      /api/bundle and every write; serves the built page
+  routes/ask.py      Pergunte's two prompts (write the SQL, word the answer)
+  static/            theme.css, theme.js, components.css: the shared mvr.ac look, verbatim
+  webdist/           the built page (git-ignored; the Dockerfile builds it)
+web/                 the page: Vite + React + TypeScript
+  src/kernel/        the numbers
+  src/questions/     the Perguntas units (registry.tsx) and their pieces
+  test/              golden test against the old kernel, made-up fixture data
+deploy/desktop/      ofin-ask, the Claude end of Pergunte (see its README)
+scripts/             sync-import.sh (PDFs → VPS → DB), audit.py
 ```
 
-## Run locally
+## Run it
+
+Look at the page on made-up data, no backend needed:
 
 ```bash
-cp .env.example .env
-# fill PLUGGY_CLIENT_ID / PLUGGY_CLIENT_SECRET from dashboard.pluggy.ai
-docker run -d --name ofin-db -e POSTGRES_USER=ofin -e POSTGRES_PASSWORD=ofin \
-  -e POSTGRES_DB=ofin -p 5432:5432 postgres:16-alpine
-pip install -e .
-DATABASE_URL=postgresql+asyncpg://ofin:ofin@localhost:5432/ofin \
-  uvicorn ofin.main:app --port 8080 --reload
+cd web && npm ci && OFIN_FIXTURE=1 npm run dev
 ```
 
-Open http://localhost:8080/connect, click "open pluggy connect", pick the
-Sandbox connector, complete with `user-ok` / `password-ok` / MFA `123456`.
-The item gets registered, synced, and visible on `/`.
+Checks:
+
+```bash
+cd web && npm run check && npm test     # types, and the kernel against the old one
+python -m pytest                        # parsers, rules, routes
+```
+
+Against a real database, run uvicorn on :8080 and `cd web && npm run dev` (it proxies `/api`).
+`npm run build` writes the page into `src/ofin/webdist`, which FastAPI serves.
 
 ## Deploy
 
-See `compose/ofin/README.md` in the nixos repo.
-
-## Pluggy notes
-
-- Auth: `POST /auth {clientId, clientSecret}` → API key valid 2h.
-- Connect token: short-lived (30 min), backend → frontend, embedded into
-  the hosted widget. `onSuccess` returns `item.id` (UUID).
-- Transactions endpoint is `/v2/transactions` (cursor-paged, `pageSize`
-  up to 500, `dateFrom` filter, ~12 months retention default).
-- Webhooks events of interest: `item/created`, `item/updated`,
-  `transactions/created`, `transactions/updated`, `item/error`.
-- `meu.pluggy.ai` Data Passport — single-user free path, proxies your own
-  items into the Dashboard's clientId/secret without per-item billing.
+`nix/hosts/mandragora-vps/compose/ofin/deploy.sh` in the mandragora repo: it rsyncs this repo to
+the VPS, builds the image (the Dockerfile builds the page first) and restarts the container.
+New statements: save the PDFs in `~/Documents/fin/` and run `bash scripts/sync-import.sh`.

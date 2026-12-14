@@ -1,0 +1,83 @@
+/*
+ * The app's semantic layer. Every value is a --mv-* token (or a mix of two), so the page
+ * follows the wallpaper through theme.js; nothing here is a colour of its own. Charts name a
+ * role (--viz-*), never a token directly.
+ */
+:root {
+  --surface-base: var(--mv-bg);
+  --surface-panel: var(--mv-bg-raised);
+  --surface-card: var(--mv-bg-elevated);
+  --surface-card-hover: var(--mv-bg-high);
+  --surface-inset: color-mix(in srgb, var(--mv-bg) 70%, var(--mv-bg-raised));
+
+  --text-headline: var(--mv-text);
+  --text-body: var(--mv-text);
+  --text-muted: var(--mv-text-dim);
+  --text-ghost: var(--mv-text-ghost);
+
+  --border-default: color-mix(in srgb, var(--mv-line) 72%, transparent);
+  --border-strong: var(--mv-line);
+
+  --accent: var(--mv-accent);
+  --on-accent: var(--mv-on-accent);
+  --accent-subtle: color-mix(in srgb, var(--mv-accent) 14%, transparent);
+  --accent-faint: color-mix(in srgb, var(--mv-accent) 6%, transparent);
+  --accent-glow: color-mix(in srgb, var(--mv-accent) 35%, transparent);
+
+  --ok: var(--mv-ok);
+  --warn: var(--mv-warn);
+  --down: var(--mv-down);
+  --ok-subtle: color-mix(in srgb, var(--mv-ok) 13%, transparent);
+  --warn-subtle: color-mix(in srgb, var(--mv-warn) 13%, transparent);
+  --down-subtle: color-mix(in srgb, var(--mv-down) 12%, transparent);
+
+  --viz-in: var(--mv-ok);
+  --viz-out: var(--mv-down);
+  --viz-inv: var(--mv-tone-3);
+  --viz-card: var(--mv-tone-2);
+  --viz-hit: var(--mv-accent);
+  --viz-warn: var(--mv-warn);
+  --viz-base: var(--mv-text-ghost);
+  --viz-muted: var(--mv-line);
+  --viz-grid: color-mix(in srgb, var(--mv-line) 55%, transparent);
+  --viz-label: var(--mv-text-dim);
+  --viz-mag-0: color-mix(in srgb, var(--mv-accent) 8%, var(--mv-bg-raised));
+  --viz-mag-1: color-mix(in srgb, var(--mv-accent) 28%, var(--mv-bg-raised));
+  --viz-mag-2: color-mix(in srgb, var(--mv-accent) 50%, var(--mv-bg-raised));
+  --viz-mag-3: color-mix(in srgb, var(--mv-accent) 74%, var(--mv-bg-raised));
+  --viz-mag-4: var(--mv-accent);
+
+  --font-sans: var(--mv-font-sans);
+  --font-mono: var(--mv-font-mono);
+  --text-xs: var(--mv-text-xs);
+  --text-sm: var(--mv-text-sm);
+  --text-base: var(--mv-text-base);
+  --text-md: var(--mv-text-md);
+  --text-lg: var(--mv-text-lg);
+  --text-xl: var(--mv-text-xl);
+  --text-2xl: calc(var(--mv-text-xl) * 1.45);
+  --text-3xl: calc(var(--mv-text-xl) * 1.9);
+
+  --space-1: var(--mv-space-1);
+  --space-2: var(--mv-space-2);
+  --space-3: var(--mv-space-3);
+  --space-4: var(--mv-space-4);
+  --space-5: var(--mv-space-5);
+  --space-6: var(--mv-space-6);
+  --space-7: var(--mv-space-7);
+
+  --radius-sm: var(--mv-radius-1);
+  --radius-md: var(--mv-radius-2);
+  --radius-lg: calc(var(--mv-radius-2) * 1.6);
+  --radius-pill: var(--mv-radius-pill);
+
+  --dur-fast: var(--mv-dur-fast);
+  --dur: var(--mv-dur);
+  --ease: var(--mv-ease);
+
+  --shadow-card: 0 1px 2px color-mix(in srgb, var(--mv-bg) 60%, transparent), 0 10px 30px -18px color-mix(in srgb, var(--mv-bg) 90%, transparent);
+  --shadow-pop: 0 18px 48px -12px color-mix(in srgb, var(--mv-bg) 92%, transparent);
+
+  --rail-width: 232px;
+  --topbar-height: 60px;
+}
