@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db import session
-from .models import Account, Document, Item, ParseWarning, Transaction
+from .models import Account, Document, Item, ParseWarning, Transaction, TransactionOverride
 from .parsers.categorize_engine import classify_tx, tx_sign
 from .parsers.common import deterministic_tx_id, sha256_bytes
 from .parsers.extrato_itau_v1 import (
@@ -184,16 +184,45 @@ async def _replace_warnings(s: AsyncSession, doc_id: str, warnings: list) -> Non
     await s.execute(pg_insert(ParseWarning).values(rows))
 
 
+def apply_overrides(rows: list[dict], overrides: dict[str, TransactionOverride]) -> None:
+    """Re-apply manual categorizations the way POST /categorize wrote them."""
+    for row in rows:
+        ov = overrides.get(row["id"])
+        if ov is None or not (ov.mega or ov.category or ov.is_internal is not None):
+            continue
+        row["mega"] = ov.mega or row["mega"]
+        row["category"] = ov.category or row["category"]
+        row["rule_id"] = None
+        raw = dict(row.get("raw") or {})
+        if ov.is_internal is not None and not raw.get("is_sweep"):
+            raw["is_internal"] = bool(ov.is_internal)
+        row["raw"] = raw
+
+
 async def _replace_doc_transactions(
     s: AsyncSession,
     doc_id: str,
     rows: list[dict],
 ) -> int:
-    await s.execute(delete(Transaction).where(Transaction.document_id == doc_id))
+    # Every sync re-imports every PDF. Rows are upserted in place, never
+    # deleted and re-inserted: a delete cascades to transaction_overrides and
+    # transaction_tags and unlinks loans, wiping manual work on each sync.
+    ids = [r["id"] for r in rows]
+    stale = delete(Transaction).where(Transaction.document_id == doc_id)
+    if ids:
+        stale = stale.where(Transaction.id.not_in(ids))
+    await s.execute(stale)
     if not rows:
         return 0
-    stmt = pg_insert(Transaction).values(rows).on_conflict_do_nothing(
-        index_elements=[Transaction.id]
+    overrides = {
+        o.tx_id: o
+        for o in (await s.execute(select(TransactionOverride).where(TransactionOverride.tx_id.in_(ids)))).scalars().all()
+    }
+    apply_overrides(rows, overrides)
+    stmt = pg_insert(Transaction).values(rows)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[Transaction.id],
+        set_={k: stmt.excluded[k] for k in rows[0] if k != "id"},
     )
     await s.execute(stmt)
     return len(rows)

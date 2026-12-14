@@ -1,7 +1,9 @@
 from datetime import date
 from decimal import Decimal
 
-from ofin.import_pdfs import _statement_identity
+from types import SimpleNamespace
+
+from ofin.import_pdfs import _statement_identity, apply_overrides
 from ofin.parsers.categorize_engine import tx_sign
 
 
@@ -24,3 +26,19 @@ def test_card_charge_is_debit_and_refund_is_credit_on_both_paths():
     assert tx_sign("CREDIT", Decimal("-10")) == "credit"
     assert tx_sign("BANK", Decimal("10")) == "credit"
     assert tx_sign("BANK", Decimal("-10")) == "debit"
+
+
+def test_reimport_keeps_manual_categorization():
+    rows = [
+        {"id": "a", "mega": "utilidades", "category": "boleto", "rule_id": 7, "raw": {"is_internal": False}},
+        {"id": "b", "mega": "alimentacao", "category": "mercado", "rule_id": 3, "raw": {"is_internal": False}},
+        {"id": "c", "mega": "pix_out", "category": "pix_pessoa", "rule_id": 2, "raw": {"is_internal": False, "is_sweep": True}},
+    ]
+    overrides = {
+        "a": SimpleNamespace(mega="moradia", category="aluguel", is_internal=None),
+        "c": SimpleNamespace(mega="internal", category=None, is_internal=True),
+    }
+    apply_overrides(rows, overrides)
+    assert (rows[0]["mega"], rows[0]["category"], rows[0]["rule_id"]) == ("moradia", "aluguel", None)
+    assert (rows[1]["mega"], rows[1]["rule_id"]) == ("alimentacao", 3)
+    assert (rows[2]["mega"], rows[2]["category"], rows[2]["raw"]["is_internal"]) == ("internal", "pix_pessoa", False)
