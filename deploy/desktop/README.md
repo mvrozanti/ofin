@@ -1,7 +1,7 @@
 # ofin-ask
 
 The desktop end of Pergunte. ofin on the VPS posts `{"system", "prompt"}` to
-`http://<desktop tailnet IP>:6690/ask`; this runs `claude -p` once and answers `{"text"}`.
+`http://<desktop tailnet IP>:6692/ask`; this runs `claude -p` once and answers `{"text"}`.
 
 The model can only read its prompt and write text. Two walls, as in Chess Lens (ADR-040):
 
@@ -23,7 +23,7 @@ deploy/desktop/install.sh     # builds, installs the user unit, starts it
 ```
 
 The token is stored only in `~/.config/ofin-ask/token` (mode 0600). It is its own long-lived
-token, so the sandbox never sees your `~/.claude` login. The mandragora repo opens port 6690 on
+token, so the sandbox never sees your `~/.claude` login. The mandragora repo opens port 6692 on
 `tailscale0` and sets `OFIN_ASK_URL` in the VPS compose; nothing else of this runs there.
 
-Check it: `curl -s localhost:6690/healthz` answers `{"ok": true, "token": true}`.
+Check it: `curl -s localhost:6692/healthz` answers `{"ok": true, "token": true}`.

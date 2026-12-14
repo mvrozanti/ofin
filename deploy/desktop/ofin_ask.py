@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BIND = os.environ.get("OFIN_ASK_BIND", "0.0.0.0")
-PORT = int(os.environ.get("OFIN_ASK_PORT", "6690"))
+PORT = int(os.environ.get("OFIN_ASK_PORT", "6692"))
 ALLOW = {x.strip() for x in os.environ.get("OFIN_ASK_ALLOW", "127.0.0.1,100.84.78.83").split(",") if x.strip()}
 MODEL = os.environ.get("OFIN_ASK_MODEL", "sonnet")
 TIMEOUT = int(os.environ.get("OFIN_ASK_TIMEOUT", "120"))
