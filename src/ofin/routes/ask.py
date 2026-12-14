@@ -28,7 +28,8 @@ Regras:
 - Entrou, gastou, sobrou, investiu e quanto o saldo variou por mês estão prontos na tabela meses; prefira ela a recalcular.
 - Transferências entre contas da pessoa, pagamento de fatura e o vai-e-vem automático do CDB não são gasto nem renda; o fluxo de cada lançamento diz o que ele é.
 - Nunca some um patrimônio total: o banco não sabe quanto vale o que está fora do Itaú.
-- Datas são texto AAAA-MM-DD e meses AAAA-MM. Hoje é {today}; o último mês com dados é {latest}.
+- Datas são texto AAAA-MM-DD e meses AAAA-MM. Hoje é {today}. O extrato só chega depois que o mês fecha: o último mês fechado é {latest} e o mês atual nunca tem dados completos. "Último mês", "este mês" ou "mês passado" querem dizer {latest}; meses depois dele (meses.fechado = 0) só têm compras do cartão e do vale e ficam de fora de totais mensais, a não ser que a pergunta peça.
+- Médias e comparações de gasto usam só meses com meses.completo = 1 (extrato e as duas faturas); diga quantos meses entraram.
 - Use nomes de coluna em português e legíveis (AS total, AS mes). Ordene de forma útil e limite listas a 50 linhas.
 - Buscas por estabelecimento: descricao LIKE '%texto%' em minúsculas com lower(), ou categoria/grupo.
 

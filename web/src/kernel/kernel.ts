@@ -498,6 +498,10 @@ export function createKernel() {
   });
   const latestMonth = () => { const ms = months(); return ms.length ? ms[ms.length - 1] : null; };
   const latestDate = () => (TX.length ? TX[TX.length - 1].d : null);
+  // Statements arrive after a month closes, so the newest transactions (card purchases, the meal card)
+  // always belong to a month whose extrato does not exist yet. Questions and defaults anchor here.
+  const closedMonth = (): string | null => coverage().last || latestMonth();
+  const closedMonths = (): string[] => { const c = closedMonth(); return c ? months().filter((m) => m <= c) : []; };
 
   const balance = (m: string): Balance | null => {
     const { ex } = coverage();
@@ -749,7 +753,7 @@ export function createKernel() {
     megaLabel, catLabel, catName, catFromLabel, mLabel, mLong, dLabel, dShort, nextM, prevM, monthEnd, norm,
     compile, ruleMatches, txSign, suggestPattern,
     spendMega, spendCat, spendOf, compMonth,
-    coverage, monthCov, covReason, pending, recon, docStatus, loansOpen, txOfMonth, txOfComp, agg, months, latestMonth, latestDate,
+    coverage, monthCov, covReason, pending, recon, docStatus, loansOpen, txOfMonth, txOfComp, agg, months, latestMonth, latestDate, closedMonth, closedMonths,
     balance, balanceSeries, waterfall, filter, sortTx, presetRange, rangeAgg, confidence, previewRule, ruleStats, csv, events,
     categorize, ruleOp,
     recategorizeAll: async () => { const r = await write("POST", "/api/recategorize", null, "recategorizado"); if (r.ok) { r.n = r.updated; r.skipped = r.skipped_overrides; } return r; },

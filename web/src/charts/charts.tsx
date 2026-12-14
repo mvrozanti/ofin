@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 import { scaleBand, scaleLinear, scaleTime } from "d3-scale";
 import { area, line } from "d3-shape";
@@ -21,10 +22,23 @@ export function useWidth<T extends HTMLElement>(fallback = 640): [React.RefObjec
 
 const kTick = (v: number) => (K.S.hide ? "" : Math.abs(v) >= 1000 ? (v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "k" : Math.round(v).toLocaleString("pt-BR"));
 
-/** Shared tooltip: a fixed box that follows the pointer. */
+/**
+ * Shared tooltip that follows the pointer. It is portalled to <body>: inside a section with a
+ * transform animation, position: fixed is relative to that section, not the window, and the box
+ * landed hundreds of pixels from the cursor.
+ */
+function TipBox({ x, y, body }: { x: number; y: number; body: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => { if (ref.current) setSize({ w: ref.current.offsetWidth, h: ref.current.offsetHeight }); }, [body]);
+  const gap = 12;
+  const left = x + gap + size.w > window.innerWidth - 4 ? Math.max(4, x - gap - size.w) : x + gap;
+  const top = y + gap + size.h > window.innerHeight - 4 ? Math.max(4, y - gap - size.h) : y + gap;
+  return createPortal(<div ref={ref} className="viz-tip" style={{ left, top, visibility: size.w ? "visible" : "hidden" }}>{body}</div>, document.body);
+}
 function useTip() {
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode } | null>(null);
-  const node = tip ? <div className="viz-tip" style={{ left: Math.min(tip.x + 14, window.innerWidth - 260), top: tip.y + 14 }}>{tip.body}</div> : null;
+  const node = tip ? <TipBox x={tip.x} y={tip.y} body={tip.body} /> : null;
   return { node, show: (e: React.MouseEvent, body: ReactNode) => setTip({ x: e.clientX, y: e.clientY, body }), hide: () => setTip(null) };
 }
 

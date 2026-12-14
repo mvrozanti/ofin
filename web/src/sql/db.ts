@@ -56,6 +56,7 @@ export const SCHEMA: Table[] = [
     { name: "gasto_vale", type: "REAL", note: "" },
     { name: "vale_recebido", type: "REAL", note: "" },
     { name: "sem_categoria", type: "REAL", note: "R$ em gastos sem categoria" },
+    { name: "fechado", type: "INTEGER", note: "1 se o extrato do mês já chegou; meses depois do último extrato só têm compras do cartão e do vale, incompletas" },
     { name: "completo", type: "INTEGER", note: "1 se extrato e as duas faturas do mês estão no ofin" },
     { name: "confianca", type: "TEXT", note: "'alta', 'média' ou 'baixa'" },
   ] },
@@ -101,7 +102,7 @@ function fill(db: Database) {
   ins("meses", K.months().map((m) => {
     const a = K.agg(m), b = K.balance(m), c = K.monthCov(m);
     return [m, a.entrouP + a.rendP, (a.flows.salario || 0) + a.salaryOwn, a.rendP, a.gastou, a.faturaPaga, a.investLiq, a.investido, a.voltou + a.ambIn, a.emprestLiq, a.guardou, a.rate, a.saldoVar,
-      b ? b.open : null, b ? b.close : null, a.spend, a.card, a.bank, a.vale, a.valeIn, a.dark, c && c.complete ? 1 : 0, K.confidence(m).level];
+      b ? b.open : null, b ? b.close : null, a.spend, a.card, a.bank, a.vale, a.valeIn, a.dark, K.coverage().ex.has(m) ? 1 : 0, c && c.complete ? 1 : 0, K.confidence(m).level];
   }));
   ins("gastos", K.months().flatMap((m) => Object.entries(K.agg(m).byCat).map(([k, v]) => { const [g, c] = k.split("|"); return [m, g, K.megaLabel(g), c, K.catLabel(g, c), Math.round(v * 100) / 100]; })));
   ins("documentos", K.docStatus().map(({ d, r }) => [d.id, d.t, d.y, d.mo, d.fn, r.ok ? 1 : 0]));

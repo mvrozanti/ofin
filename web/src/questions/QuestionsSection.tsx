@@ -21,8 +21,8 @@ export default function QuestionsSection() {
   useKernel();
   const route = useRoute();
   const q = byId(route.parts[0]);
-  const months = K.months();
-  const latest = K.latestMonth() as string;
+  const months = K.closedMonths();
+  const latest = K.closedMonth() as string;
   const m = route.q.get("m") && months.includes(route.q.get("m") as string) ? (route.q.get("m") as string) : latest;
   const period = route.q.get("p") || "12m";
   const view: View = (route.q.get("v") as View) || readView()[q.id] || "resumo";
@@ -90,7 +90,7 @@ export default function QuestionsSection() {
               <div className="mstep" role="group" aria-label="mês">
                 <button type="button" className="mv-btn is-icon is-ghost" aria-label="mês anterior" disabled={months.indexOf(m) <= 0} onClick={() => stepMonth(-1)}><Icon name="prev" /></button>
                 <select className="mv-input is-sm mstep-sel" aria-label="escolher mês" value={m} onChange={(e) => setParam("m", e.target.value)}>
-                  {months.slice().reverse().map((x) => { const c = K.monthCov(x); return <option key={x} value={x}>{K.mLabel(x)}{c && !c.complete ? " (incompleto)" : ""}</option>; })}
+                  {months.slice().reverse().map((x) => { const c = K.monthCov(x); return <option key={x} value={x}>{K.mLabel(x)}{c && c.miss.some((y) => y.k === "extrato") ? " (sem extrato)" : c && !c.complete ? " (cartão incompleto)" : ""}</option>; })}
                 </select>
                 <button type="button" className="mv-btn is-icon is-ghost" aria-label="próximo mês" disabled={m === latest} onClick={() => stepMonth(1)}><Icon name="next" /></button>
               </div>

@@ -7,7 +7,7 @@ import { DateLine, HBars, MonthBars, MonthHeat, Waterfall } from "../charts/char
 import type { MonthDatum } from "../charts/charts.tsx";
 import { FlowSankey } from "../charts/Sankey.tsx";
 import { TxTable } from "../ui/TxTable.tsx";
-import { CloseChecklist, ConfidenceList, CoverageMatrix, Inbox, MonthAlerts, MonthEquation, MonthPivot, Paychecks, PendingBox, PlanRows, PlanSettings, inboxItems } from "./parts.tsx";
+import { CloseChecklist, ConfidenceList, CoverageMatrix, Inbox, MonthAlerts, MonthEquation, MonthPivot, Paychecks, PendingBox, PlanRows, PlanSettings, inboxItems, loadDone } from "./parts.tsx";
 import { PLAN_FROM, lastMonths, monthRange, openDoc, setMonth, showTx } from "./go.ts";
 import { showToast } from "../store.ts";
 
@@ -30,13 +30,17 @@ export interface Question {
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const median = (xs: number[]) => { if (!xs.length) return 0; const s = xs.slice().sort((a, b) => a - b); const i = Math.floor(s.length / 2); return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
-const avgPrior = (m: string, f: (m: string) => number) => { const ms = K.months().filter((x) => x < m).slice(-12); return ms.length ? sum(ms.map(f)) / ms.length : null; };
+const avgPrior = (m: string, f: (m: string) => number) => { const ms = K.months().filter((x) => x < m && K.coverage().ex.has(x)).slice(-12); return ms.length ? sum(ms.map(f)) / ms.length : null; };
 const pick = (m: string) => setMonth(m);
 const series24 = (c: Ctx) => lastMonths(c.m, 24);
 const INV_FLOWS = ["cripto", "corretora", "conta_sua_saida", "voltou", "conta_sua_entrada"];
 const INCOME_FLOWS = ["salario", "salario_conta_sua", "renda_outra", "rendimento"];
 const ESSENTIAL = ["moradia", "alimentacao", "utilidades", "saude", "transporte"];
 const rangeOf = (c: Ctx): Filter => ({ preset: "custom", from: c.from, to: c.to });
+/** Months whose card spending is complete (both faturas in): the only ones fit for averages of spending. */
+const cardComplete = (m: string) => { const c = K.monthCov(m); return !!c && c.card === "ok"; };
+/** What counts against the minimum balance: the Itaú close, plus the other balances you typed, for the newest closed month (the same rule as the plan rows). */
+const available = (m: string, itauClose: number) => (m === K.closedMonth() ? itauClose + K.S.snaps.reduce((x, s) => x + s.v, 0) : itauClose);
 const ago12 = (m: string) => { const ms = lastMonths(m, 12); return { from: ms[0] + "-01", to: K.monthEnd(m), months: ms }; };
 
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
@@ -184,10 +188,10 @@ export const QUESTIONS: Question[] = [
       const a = K.agg(c.m);
       const top = Object.entries(a.byMega).filter(([k, v]) => !DARK.includes(k) && v > 0).sort((x, y) => y[1] - x[1]).slice(0, 3);
       const share = a.spend > 0 ? sum(top.map(([, v]) => v)) / a.spend : 0;
-      return { figure: K.money(a.spend), unit: "em gastos no mês", tone: "neg",
+      return { figure: K.money(a.spend), unit: "gastos do mês por categoria (cartão pela data da compra)", tone: "neg",
         sentence: top.length ? "Os maiores grupos foram " + top.map(([k, v]) => K.megaLabel(k) + " (" + K.moneyK(v) + ")").join(", ") + "; juntos são " + K.pct(share) + " do total." + (a.darkN ? " " + K.pl(a.darkN, "gasto ainda está", "gastos ainda estão") + " sem categoria (" + K.moneyK(a.dark) + ")." : "") : "Nenhum gasto neste mês.",
         n: K.pl(K.txOfComp(c.m).filter((t) => t.flow === "gasto").length, "gasto") + " · cartão pela data da compra",
-        how: "soma dos gastos do mês por grupo. Aqui o cartão conta pela data da compra (não quando a fatura é paga), o aluguel pago no fim do mês anterior conta no mês a que se refere, e devoluções abatem do grupo da compra. O vale-refeição entra junto." };
+        how: "soma dos gastos do mês por grupo. Aqui o cartão conta pela data da compra (não quando a fatura é paga), o aluguel pago no fim do mês anterior conta no mês a que se refere, e devoluções abatem do grupo da compra. O vale-refeição entra junto. Por isso este total não é o 'gastou' de 'o mês fechou bem?', que conta o que saiu da conta: débitos mais a fatura paga no mês." };
     },
     resumo: (c) => <WhereMoneyWent m={c.m} />,
     meses: (c) => <div className="stack"><p className="small dim">clique num número pra ver os lançamentos daquele grupo naquele mês.</p><MonthPivot months={lastMonths(c.m, 12)} onCell={(m, mega) => showTx({ from: m + "-01", to: K.monthEnd(m), megas: [mega], comp: true })} /></div>,
@@ -199,11 +203,11 @@ export const QUESTIONS: Question[] = [
     answer: (c) => {
       const a = K.agg(c.m), b = K.balance(c.m), pl = K.S.plan;
       const rent = -K.txOfComp(c.m).filter((t) => t.m === "moradia" && t.c === "aluguel").reduce((s, t) => s + t.a, 0);
-      const checks = [pl.btc ? a.investLiq >= pl.btc * 0.95 : null, pl.cdb && b && b.open != null && b.close != null ? b.close - b.open >= pl.cdb * 0.95 : null, pl.rent ? rent <= pl.rent * 1.05 : null, pl.floor && b && b.close != null ? b.close >= pl.floor : null].filter((x) => x !== null) as boolean[];
+      const checks = [pl.btc ? a.investLiq >= pl.btc * 0.95 : null, pl.cdb && b && b.open != null && b.close != null ? b.close - b.open >= pl.cdb * 0.95 : null, pl.rent ? rent <= pl.rent * 1.05 : null, pl.floor && b && b.close != null ? available(c.m, b.close) >= pl.floor : null].filter((x) => x !== null) as boolean[];
       const ok = checks.filter(Boolean).length;
       return { figure: checks.length ? ok + " de " + checks.length : "—", unit: "metas cumpridas", tone: checks.length && ok === checks.length ? "pos" : "warn",
-        sentence: c.m < PLAN_FROM ? "As metas começaram em " + K.mLong(PLAN_FROM) + "; este mês fica de fora." : !checks.length ? "Nenhuma meta definida: use 'editar metas'." : "Investiu " + K.moneyK(a.investLiq) + (pl.btc ? " de " + K.moneyK(pl.btc) : "") + ", pagou " + K.moneyK(rent) + " de aluguel" + (pl.rent ? " (meta " + K.moneyK(pl.rent) + ")" : "") + (b && b.close != null ? " e terminou o mês com " + K.moneyK(b.close) + " no Itaú" + (pl.floor ? " (mínimo " + K.moneyK(pl.floor) + ")" : "") : "") + ".",
-        n: K.pl(checks.length, "meta"), how: "cada barra compara o mês com a meta: investimentos é o que foi pra cripto, corretora ou outra conta menos o que voltou; CDB é quanto o saldo do Itaú mudou; aluguel é o aluguel que se refere a este mês; saldo mínimo é o saldo do Itaú no fim do mês. Uma meta conta como cumprida a 95% (ou até 5% acima, no aluguel)." };
+        sentence: c.m < PLAN_FROM ? "As metas começaram em " + K.mLong(PLAN_FROM) + "; este mês fica de fora." : !checks.length ? "Nenhuma meta definida: use 'editar metas'." : "Investiu " + K.moneyK(a.investLiq) + (pl.btc ? " de " + K.moneyK(pl.btc) : "") + ", pagou " + K.moneyK(rent) + " de aluguel" + (pl.rent ? " (meta " + K.moneyK(pl.rent) + ")" : "") + (b && b.close != null ? " e terminou o mês com " + K.moneyK(available(c.m, b.close)) + (c.m === K.closedMonth() && K.S.snaps.length ? " disponíveis, contando o que você informou de outros bancos" : " no Itaú") + (pl.floor ? "; o mínimo é " + K.moneyK(pl.floor) : "") : "") + ".",
+        n: K.pl(checks.length, "meta"), how: "cada barra compara o mês com a meta: investimentos é o que foi pra cripto, corretora ou outra conta menos o que voltou; CDB é quanto o saldo do Itaú mudou; aluguel é o aluguel que se refere a este mês; saldo mínimo é o saldo do Itaú no fim do mês (no último mês fechado, somado ao que você informou de outros bancos). Uma meta conta como cumprida a 95% (ou até 5% acima, no aluguel)." };
     },
     resumo: (c) => <PlanUnit m={c.m} />,
     meses: (c) => {
@@ -219,7 +223,7 @@ export const QUESTIONS: Question[] = [
     answer: (c) => {
       const conf = K.confidence(c.m), cov = K.monthCov(c.m);
       return { figure: conf.level, unit: "confiança", tone: conf.level === "alta" ? "pos" : conf.level === "média" ? "warn-t" : "neg",
-        sentence: conf.level === "alta" ? "Sim: extrato e faturas estão no ofin, conferem com o que o PDF imprime e o mês fecha com o saldo do banco." : conf.issues.filter((i) => i.sev !== "info").map((i) => i.t).join("; ") + ".",
+        sentence: conf.level !== "alta" ? conf.issues.filter((i) => i.sev !== "info").map((i) => i.t).join("; ") + "." : cov && cov.complete ? "Sim: o extrato e as duas faturas estão no ofin, conferem com o que cada PDF imprime e o mês fecha no centavo com o saldo do banco." : "Os totais sim: o extrato está no ofin e o mês fecha no centavo com o saldo do banco. As categorias do cartão ainda não: " + K.covReason(cov) + ".",
         n: cov ? (cov.complete ? "3 de 3 PDFs" : K.covReason(cov)) : "sem extrato", how: "baixa: falta o extrato, o saldo não fecha ou um PDF não confere com o próprio total impresso. Média: algo pesa (gastos sem categoria acima de R$ 1k, quase nada entrou). Alta: nada disso." };
     },
     resumo: (c) => (
@@ -238,9 +242,9 @@ export const QUESTIONS: Question[] = [
   {
     id: "pendencias", group: "o mês", short: "o que falta fazer?", scope: "none",
     text: () => "O que falta fazer?",
-    badge: () => inboxItems(null, new Set()).length,
+    badge: () => inboxItems(null, loadDone()).length,
     answer: () => {
-      const items = inboxItems(null, new Set());
+      const items = inboxItems(null, loadDone());
       return { figure: String(items.length), unit: items.length === 1 ? "pendência" : "pendências", tone: items.length ? "warn-t" : "pos",
         sentence: items.length ? items.slice(0, 3).map((i) => i.t).join("; ") + (items.length > 3 ? "; e mais " + (items.length - 3) + "." : ".") : "Nada: os PDFs estão em dia, todo gasto tem categoria e os documentos conferem.",
         n: "últimos 3 meses + o que já dá pra baixar", how: "junta o que precisa de você: PDFs que já fecharam e ainda não foram importados, gastos sem categoria nos últimos 3 meses e documentos que não conferem com o próprio total. 'Depois' esconde um item neste navegador." };
@@ -256,12 +260,12 @@ export const QUESTIONS: Question[] = [
       const per: Record<string, number> = {};
       for (const t of K.txOfMonth(c.m)) if (t.flow === "gasto") per[t.d] = (per[t.d] || 0) + K.spendOf(t);
       const top = Object.entries(per).sort((a, b) => b[1] - a[1])[0];
-      const wd = weekdaySpend(lastMonths(c.m, 12)).sort((a, b) => b.v - a.v)[0];
+      const wd = weekdaySpend(lastMonths(c.m, 12).filter(cardComplete)).sort((a, b) => b.v - a.v)[0];
       return { figure: top ? K.dShort(top[0]) : "—", unit: "dia de maior gasto", sentence: top ? "O dia mais caro foi " + K.dLabel(top[0]) + " (" + K.moneyK(top[1]) + "). Nos últimos 12 meses, " + WEEKDAYS[wd.i] + " é o dia da semana em que você mais gasta: " + K.moneyK(wd.v) + " em média." : "Nenhum gasto neste mês.",
         n: Object.keys(per).length + " dias com gasto", how: "gastos pela data do lançamento (cartão pela data da compra). A média por dia da semana divide o total de cada dia da semana pelo número de vezes que ele apareceu nos 12 meses." };
     },
     resumo: (c) => <DaysUnit m={c.m} />,
-    meses: (c) => <HBars rows={weekdaySpend(lastMonths(c.m, 12)).map((x) => ({ key: String(x.i), label: WEEKDAYS[x.i], v: x.v, sub: "média por " + WEEKDAYS[x.i] + ", 12 meses" }))} />,
+    meses: (c) => <HBars rows={weekdaySpend(lastMonths(c.m, 12).filter(cardComplete)).map((x) => ({ key: String(x.i), label: WEEKDAYS[x.i], v: x.v, sub: "média por " + WEEKDAYS[x.i] + ", 12 meses" }))} />,
     lancamentos: (c) => ({ F: { ...monthRange(c.m), flows: ["gasto"] }, sort: "valor" }),
   },
   {
@@ -306,15 +310,17 @@ export const QUESTIONS: Question[] = [
     id: "custo", group: "o período", short: "quanto custa viver?", scope: "month",
     text: () => "Quanto custa viver por mês?",
     answer: (c) => {
-      const ms = lastMonths(c.m, 12).filter((m) => { const cv = K.monthCov(m); return !cv || cv.card !== "sem"; });
+      const ms = lastMonths(c.m, 12).filter(cardComplete);
+      if (!ms.length) return { figure: "—", unit: "por mês, o essencial", sentence: "Nenhum dos últimos 12 meses tem as duas faturas do cartão; sem elas o gasto sai menor do que foi.", n: "0 meses completos", how: "precisa de meses com o extrato e as duas faturas." };
       const tot = ms.map((m) => sum(ESSENTIAL.map((g) => K.agg(m).byMega[g] || 0)));
       const rentFood = ms.map((m) => (K.agg(m).byMega.moradia || 0) + (K.agg(m).byMega.alimentacao || 0));
       return { figure: K.moneyK(median(tot)), unit: "por mês, o essencial (mediana)", tone: "neg",
         sentence: "Moradia, alimentação, contas da casa, saúde e transporte custaram entre " + K.moneyK(Math.min(...tot)) + " e " + K.moneyK(Math.max(...tot)) + " por mês; só aluguel e comida, no mínimo " + K.moneyK(Math.min(...rentFood)) + " e tipicamente " + K.moneyK(median(rentFood)) + ".",
-        n: K.pl(ms.length, "mês", "meses") + " com dados do cartão", how: "soma dos grupos essenciais (moradia, alimentação, contas da casa, saúde, transporte) por mês, com o cartão pela data da compra e o vale-refeição incluído. Meses sem nenhuma fatura ficam de fora porque subestimam. Mediana: metade dos meses custou menos que isso." };
+        n: K.pl(ms.length, "mês completo", "meses completos") + " dos últimos 12", how: "soma dos grupos essenciais (moradia, alimentação, contas da casa, saúde, transporte) por mês, com o cartão pela data da compra e o vale-refeição incluído. Só entram meses com o extrato e as duas faturas do cartão: sem uma delas, parte das compras não aparece e o mês sai mais barato do que foi. Mediana: metade dos meses custou menos que isso." };
     },
     resumo: (c) => {
-      const ms = lastMonths(c.m, 12).filter((m) => { const cv = K.monthCov(m); return !cv || cv.card !== "sem"; });
+      const ms = lastMonths(c.m, 12).filter(cardComplete);
+      if (!ms.length) return <p className="dim small">nenhum mês completo nos últimos 12.</p>;
       return <Section title="mediana por mês, por grupo"><HBars rows={ESSENTIAL.map((g) => ({ key: g, label: K.megaLabel(g), v: median(ms.map((m) => K.agg(m).byMega[g] || 0)), sub: "de " + K.moneyK(Math.min(...ms.map((m) => K.agg(m).byMega[g] || 0))) + " a " + K.moneyK(Math.max(...ms.map((m) => K.agg(m).byMega[g] || 0))) }))} onPick={(g) => showTx({ from: ms[0] + "-01", to: K.monthEnd(c.m), megas: [g], comp: true })} /></Section>;
     },
     meses: (c) => <MonthBars data={series24(c).map((m) => ({ m, values: Object.fromEntries(ESSENTIAL.map((g) => [g, K.agg(m).byMega[g] || 0])), faint: K.monthCov(m)?.card === "sem" }) as MonthDatum)}
@@ -339,14 +345,14 @@ export const QUESTIONS: Question[] = [
     id: "cartao", group: "o período", short: "cartão, conta ou vale?", scope: "month",
     text: () => "Por onde sai o dinheiro: cartão, conta ou vale?",
     answer: (c) => {
-      const ms = lastMonths(c.m, 12);
+      const ms = lastMonths(c.m, 12).filter(cardComplete);
       const card = sum(ms.map((m) => K.agg(m).card)), bank = sum(ms.map((m) => K.agg(m).bank)), vale = sum(ms.map((m) => K.agg(m).vale)), tot = card + bank + vale;
-      return { figure: tot > 0 ? K.pct(card / tot) : "—", unit: "dos gastos no cartão, 12 meses",
-        sentence: "Nos 12 meses até " + K.mLabel(c.m) + ": " + K.moneyK(card) + " no cartão, " + K.moneyK(bank) + " direto da conta" + (vale ? " e " + K.moneyK(vale) + " no vale-refeição" : "") + ".",
-        n: K.pl(ms.length, "mês", "meses"), how: "gastos pela data da compra, separados pelo meio de pagamento. Transferências entre suas contas e pagamento de fatura não entram." };
+      return { figure: tot > 0 ? K.pct(card / tot) : "—", unit: "dos gastos no cartão, meses completos",
+        sentence: !ms.length ? "Nenhum mês completo nos últimos 12." : "Nos meses completos até " + K.mLabel(c.m) + ": " + K.moneyK(card) + " no cartão, " + K.moneyK(bank) + " direto da conta" + (vale ? " e " + K.moneyK(vale) + " no vale-refeição" : "") + ".",
+        n: K.pl(ms.length, "mês completo", "meses completos") + " dos últimos 12", how: "gastos pela data da compra, separados pelo meio de pagamento, só em meses com as duas faturas do cartão (sem elas o cartão sairia menor). Transferências entre suas contas e pagamento de fatura não entram." };
     },
-    resumo: (c) => { const ms = lastMonths(c.m, 12); const v = { card: sum(ms.map((m) => K.agg(m).card)), bank: sum(ms.map((m) => K.agg(m).bank)), vale: sum(ms.map((m) => K.agg(m).vale)) }; const tot = Math.max(1, v.card + v.bank + v.vale);
-      return <HBars rows={[{ key: "cartao", label: "cartão", v: v.card, role: "viz-card", sub: K.pct(v.card / tot) }, { key: "conta", label: "conta", v: v.bank, role: "viz-out", sub: K.pct(v.bank / tot) }, { key: "vale", label: "vale-refeição", v: v.vale, role: "viz-inv", sub: K.pct(v.vale / tot) }].filter((r) => r.v)} onPick={(k) => showTx({ from: ms[0] + "-01", to: K.monthEnd(c.m), acc: [k], comp: true })} />; },
+    resumo: (c) => { const ms = lastMonths(c.m, 12).filter(cardComplete); const v = { card: sum(ms.map((m) => K.agg(m).card)), bank: sum(ms.map((m) => K.agg(m).bank)), vale: sum(ms.map((m) => K.agg(m).vale)) }; const tot = Math.max(1, v.card + v.bank + v.vale);
+      return <HBars rows={[{ key: "cartao", label: "cartão", v: v.card, role: "viz-card", sub: K.pct(v.card / tot) }, { key: "conta", label: "conta", v: v.bank, role: "viz-out", sub: K.pct(v.bank / tot) }, { key: "vale", label: "vale-refeição", v: v.vale, role: "viz-inv", sub: K.pct(v.vale / tot) }].filter((r) => r.v)} onPick={(k) => showTx({ from: (ms[0] || c.m) + "-01", to: K.monthEnd(c.m), acc: [k], comp: true })} />; },
     meses: (c) => <MonthBars data={series24(c).map((m) => ({ m, values: { card: K.agg(m).card, bank: K.agg(m).bank, vale: K.agg(m).vale } }))} series={[{ key: "card", label: "cartão", role: "viz-card", stack: "s" }, { key: "bank", label: "conta", role: "viz-out", stack: "s" }, { key: "vale", label: "vale", role: "viz-inv", stack: "s" }]} current={c.m} onPick={pick} />,
     lancamentos: (c) => ({ F: { from: ago12(c.m).from, to: ago12(c.m).to, comp: true }, sort: "valor" }),
   },
@@ -356,7 +362,7 @@ export const QUESTIONS: Question[] = [
     answer: (c) => {
       const { months } = ago12(c.m);
       const inc = sum(months.map((m) => K.agg(m).entrouP + K.agg(m).rendP)), sal = sum(months.map((m) => (K.agg(m).flows.salario || 0) + K.agg(m).salaryOwn));
-      return { figure: K.moneyK(inc), unit: "entrou em 12 meses", tone: "pos", sentence: "Nos 12 meses até " + K.mLabel(c.m) + " entraram " + K.moneyK(inc) + ", dos quais " + K.moneyK(sal) + " de salário (" + K.moneyK(sal / 12) + " por mês em média).", n: K.pl(months.length, "mês", "meses"),
+      return { figure: K.moneyK(inc), unit: "entrou em 12 meses", tone: "pos", sentence: "Nos 12 meses até " + K.mLabel(c.m) + " entraram " + K.moneyK(inc) + ", dos quais " + K.moneyK(sal) + " de salário (" + K.moneyK(sal / Math.max(1, months.length)) + " por mês em média).", n: K.pl(months.length, "mês", "meses"),
         how: "salário (inclusive o que chegou por PIX da sua outra conta perto do dia de pagamento), outras entradas e rendimento do CDB. Dinheiro voltando de investimentos não conta como entrada." };
     },
     resumo: (c) => {

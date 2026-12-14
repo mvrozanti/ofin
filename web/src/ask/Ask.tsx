@@ -63,7 +63,7 @@ export default function Ask() {
     const history = turns.filter((t) => t.status === "pronto").slice(-3).map((t) => ({ q: t.q, sql: t.sql || null, answer: t.answer || "" }));
     setTurns((ts) => [...ts, { id, q, status: "pensando" }]);
     setText("");
-    const plan = await ask({ stage: "sql", question: q, schema: schemaText(), today: K.S.today, latest_month: K.latestMonth(), history });
+    const plan = await ask({ stage: "sql", question: q, schema: schemaText(), today: K.S.today, latest_month: K.closedMonth(), history });
     if (!plan.ok) { update(id, { status: "erro", error: plan.why }); return; }
     if (!plan.sql) { update(id, { status: "pronto", sql: null, answer: plan.text || "não sei responder isso com os dados do ofin." }); return; }
     update(id, { status: "rodando", why: plan.text, sql: plan.sql });

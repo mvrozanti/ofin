@@ -93,18 +93,24 @@ export function makeBundle(seed = 7): Bundle {
     }
   }
 
+  // The current month never has an extrato: what exists of it are card purchases up to the last
+  // fatura's close and the meal card's statement. This is the shape real data always has.
+  for (const day of [2, 5, 8, 10]) add({ d: `2026-12-${pad(day)}`, at: CREDIT, a: r2(30 + rand() * 90), mega: "alimentacao", cat: "restaurante", rule: 14, ds: "RESTAURANTE SABOR" });
+  add({ d: "2026-12-09", at: CREDIT, a: 64.9, mega: "pix_out", cat: "outros", rule: null, ds: "LOJA SEM REGRA" });
+  for (const day of [3, 7, 13]) add({ d: `2026-12-${pad(day)}`, at: BENEFIT, a: -r2(20 + rand() * 40), mega: "alimentacao", cat: "restaurante", rule: 14, ds: "RESTAURANTE SABOR" });
+
   rows.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
 
   // card payments: the fatura closing in month M is paid on day 22 of M from the bank
   const faturaOf = (d: string) => { const day = +d.slice(8); const M = d.slice(0, 7); if (day <= 12) return M; const [y, m] = M.split("-").map(Number); return m === 12 ? ym(y + 1, 1) : ym(y, m + 1); };
   const fat = new Map<string, Row[]>();
   for (const r of rows) if (r.at === CREDIT) { const f = faturaOf(r.d); (fat.get(f) || fat.set(f, []).get(f)!).push(r); }
-  const faturaMonths = [...fat.keys()].sort().filter((f) => f <= "2026-11");
+  const faturaMonths = [...fat.keys()].sort().filter((f) => f <= "2026-12");
   let prevTotal = 0;
   for (const f of faturaMonths) {
     const lines = fat.get(f)!;
     const total = r2(lines.reduce((s, r) => s + r.a, 0));
-    if (prevTotal > 0) {
+    if (prevTotal > 0 && f <= "2026-11") {
       const day = `${f}-14`;
       rows.push({ d: day, at: CREDIT, a: -prevTotal, mega: "internal", cat: "pagamento_fatura", rule: null, ds: "PAGAMENTO EFETUADO", k: "payment" });
       rows.push({ d: day, at: BANK, a: -prevTotal, mega: "internal", cat: "pagamento_cartao", rule: 18, ds: "ITAU MC 1234-5678" });

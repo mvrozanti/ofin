@@ -97,7 +97,7 @@ export function PendingBox() {
   );
 }
 
-function loadDone(): Set<string> { try { return new Set(JSON.parse(localStorage.getItem("ofin:inbox-done") || "[]")); } catch { return new Set(); } }
+export function loadDone(): Set<string> { try { return new Set(JSON.parse(localStorage.getItem("ofin:inbox-done") || "[]")); } catch { return new Set(); } }
 function saveDone(s: Set<string>) { try { localStorage.setItem("ofin:inbox-done", JSON.stringify([...s])); } catch { /* private mode */ } }
 
 export interface InboxItem { id: string; w: number; t: string; b: string; acts: { label: string; run: () => void; primary?: boolean; pop?: ReactNode }[] }
@@ -106,7 +106,7 @@ export function inboxItems(m: string | null, done: Set<string>): InboxItem[] {
   const out: InboxItem[] = [];
   const seen = new Set<string>();
   const add = (o: InboxItem) => { if (!done.has(o.id) && !seen.has(o.id)) { seen.add(o.id); out.push(o); } };
-  if (!m || m === K.latestMonth()) for (const p of K.pending().filter((x) => !x.later)) add({ id: "pend:" + p.label, w: 9e6, t: "baixar: " + p.label, b: p.why + " · " + p.where, acts: [{ label: "como baixar", run: () => {}, pop: <PendingBox /> }] });
+  if (!m || m === K.closedMonth()) for (const p of K.pending().filter((x) => !x.later)) add({ id: "pend:" + p.label, w: 9e6, t: "baixar: " + p.label, b: p.why + " · " + p.where, acts: [{ label: "como baixar", run: () => {}, pop: <PendingBox /> }] });
   const months = m ? [m] : K.months().slice(-3);
   for (const mm of months) {
     const a = K.agg(mm);
@@ -232,7 +232,7 @@ export function PlanRows({ m }: { m: string }) {
     { k: "cdb", label: "CDB", plan: pl.cdb, real: guardado, note: "quanto o saldo do Itaú mudou no mês", inv: false },
     { k: "rent", label: "aluguel", plan: pl.rent, real: rent as number | null, note: rent ? "o aluguel deste mês, mesmo se pago adiantado no fim do mês anterior" : "nenhum aluguel deste mês passou pelo Itaú", inv: true },
   ];
-  const latest = m === K.latestMonth();
+  const latest = m === K.closedMonth();
   const exM = [...K.coverage().ex.keys()].sort().pop();
   const lb = exM ? K.balance(exM) : null;
   const itau = lb && lb.close != null ? lb.close : null;

@@ -100,6 +100,9 @@ test("the fixture reaches the branches it is meant to", () => {
   assert.ok(k.docStatus().some((x) => !x.r.ok), "a document that does not reconcile");
   assert.ok(k.coverage().incomplete.length > 0, "incomplete months");
   assert.ok(k.loansOpen().length > 0, "open loans");
+  assert.equal(k.latestMonth(), "2026-12", "the newest transactions are in a month with no extrato yet");
+  assert.equal(k.closedMonth(), "2026-11", "questions anchor on the last month that has an extrato");
+  assert.ok(!k.closedMonths().includes("2026-12"));
   for (const m of k.months()) {
     const w = k.waterfall(m);
     if (w.residual !== null) assert.equal(Math.abs(w.residual), 0, "balance closes in " + m);

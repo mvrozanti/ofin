@@ -17,7 +17,7 @@ function fromUrl(q: URLSearchParams): Filter {
   const raw = q.get("f");
   if (raw) { try { return JSON.parse(raw); } catch { /* fall through */ } }
   const F: Filter = { preset: q.get("q") || q.get("dark") || q.get("rule") ? "tudo" : "mes" };
-  if (F.preset === "mes") Object.assign(F, K.presetRange("mes", K.latestMonth()));
+  if (F.preset === "mes") Object.assign(F, K.presetRange("mes", K.closedMonth()));
   if (q.get("q")) F.q = q.get("q") as string;
   if (q.get("dark")) F.dark = true;
   if (q.get("rule")) F.rule = +(q.get("rule") as string);
@@ -67,9 +67,9 @@ export default function Ledger() {
   useEffect(() => { const r = document.querySelector(".txt-table tr.is-cursor"); if (r) r.scrollIntoView({ block: "nearest" }); }, [cur]);
 
   const nF = (["q", "acc", "megas", "cats", "flows", "dark", "src"] as const).filter((k) => (Array.isArray(F[k]) ? (F[k] as unknown[]).length : F[k])).length + (F.rule != null ? 1 : 0) + (F.internal ? 1 : 0) + (F.sweep ? 1 : 0) + (F.comp ? 1 : 0);
-  const setPreset = (k: string) => { const r = K.presetRange(k, K.latestMonth()); setF({ ...F, preset: k, ...(k !== "custom" ? { from: r.from, to: r.to } : {}) }); };
+  const setPreset = (k: string) => { const r = K.presetRange(k, K.closedMonth()); setF({ ...F, preset: k, ...(k !== "custom" ? { from: r.from, to: r.to } : {}) }); };
   const toggleIn = (key: "acc" | "flows", v: string) => { const a = [...(F[key] || [])]; const i = a.indexOf(v); if (i < 0) a.push(v); else a.splice(i, 1); patch({ [key]: a }); };
-  const label = F.preset && F.preset !== "custom" ? K.presetRange(F.preset, K.latestMonth()).label : (F.from ? K.dLabel(F.from) : "início") + " → " + (F.to ? K.dLabel(F.to) : "hoje");
+  const label = F.preset && F.preset !== "custom" ? K.presetRange(F.preset, K.closedMonth()).label : (F.from ? K.dLabel(F.from) : "início") + " → " + (F.to ? K.dLabel(F.to) : "hoje");
   const csvText = csv ? K.csv(txs) : "";
   const pivotMonths = K.months().filter((m) => (!F.from || K.monthEnd(m) >= F.from) && (!F.to || m + "-01" <= F.to)).slice(-12);
 
@@ -105,7 +105,7 @@ export default function Ledger() {
               <input className="mv-input is-sm" placeholder="nome da visão" aria-label="nome da visão" value={viewName} onChange={(e) => setViewName(e.target.value)} />
               <button type="button" className="mv-btn is-sm" onClick={() => { if (!viewName) { showToast("dê um nome pra visão", "warn"); return; } const next = views.filter((x) => x.name !== viewName).concat({ name: viewName, F: JSON.stringify(F) }); setViews(next); saveViews(next); showToast("visão “" + viewName + "” salva neste navegador"); }}>salvar visão</button>
               {views.length ? <button type="button" className="mv-btn is-sm is-ghost" onClick={() => { const v = views[views.length - 1]; const next = views.slice(0, -1); setViews(next); saveViews(next); showToast("apagada: " + v.name); }}>apagar a última</button> : null}
-              <button type="button" className="mv-btn is-sm is-ghost" onClick={() => { setQText(""); setF({ preset: "mes", ...K.presetRange("mes", K.latestMonth()) }); }}>limpar filtros</button>
+              <button type="button" className="mv-btn is-sm is-ghost" onClick={() => { setQText(""); setF({ preset: "mes", ...K.presetRange("mes", K.closedMonth()) }); }}>limpar filtros</button>
             </div></div>
         </div>
       ) : null}

@@ -7,8 +7,8 @@ import { ResultView } from "./Result.tsx";
 import "./sql.css";
 
 const EXAMPLES: [string, string][] = [
-  ["sobrou por mês", "SELECT mes, entrou, gastou, sobrou, taxa_poupanca\nFROM meses\nORDER BY mes DESC\nLIMIT 24"],
-  ["gastos por grupo, 12 meses", "SELECT grupo_nome, ROUND(SUM(valor), 2) AS total\nFROM gastos\nWHERE mes IN (SELECT mes FROM meses ORDER BY mes DESC LIMIT 12)\nGROUP BY grupo_nome\nORDER BY total DESC"],
+  ["sobrou por mês", "SELECT mes, entrou, gastou, sobrou, taxa_poupanca\nFROM meses\nWHERE fechado = 1\nORDER BY mes DESC\nLIMIT 24"],
+  ["gastos por grupo, 12 meses completos", "SELECT grupo_nome, ROUND(SUM(valor), 2) AS total\nFROM gastos\nWHERE mes IN (SELECT mes FROM meses WHERE completo = 1 ORDER BY mes DESC LIMIT 12)\nGROUP BY grupo_nome\nORDER BY total DESC"],
   ["delivery por mês", "SELECT mes_gasto AS mes, ROUND(SUM(gasto), 2) AS gasto\nFROM lancamentos\nWHERE categoria LIKE 'delivery%' OR descricao LIKE '%ifood%'\nGROUP BY mes_gasto\nORDER BY mes_gasto"],
   ["maiores gastos do ano", "SELECT data, descricao, grupo_nome, gasto\nFROM lancamentos\nWHERE gasto > 0 AND data >= strftime('%Y-01-01', 'now')\nORDER BY gasto DESC\nLIMIT 30"],
   ["salário por ano", "SELECT substr(mes, 1, 4) AS ano, ROUND(SUM(salario), 2) AS salario, ROUND(SUM(entrou), 2) AS entrou\nFROM meses\nGROUP BY ano\nORDER BY ano"],
