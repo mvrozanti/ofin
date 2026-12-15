@@ -16,7 +16,7 @@
 .qcard-period { margin-top: calc(var(--space-2) * -1); align-items: center; }
 .qcard-pl { font-family: var(--font-mono); white-space: nowrap; }
 .mstep { display: inline-flex; align-items: center; gap: 2px; }
-.mstep-sel { width: auto; font-family: var(--font-mono); }
+.mstep .mstep-sel.mv-input { max-width: 124px; font-family: var(--font-mono); }
 .lens { display: inline-flex; padding: 3px; border-radius: var(--radius-md); background: var(--surface-inset); border: 1px solid var(--border-default); }
 .lens-b { border: 0; background: none; padding: 5px 12px; border-radius: var(--radius-sm); font-size: var(--text-sm); color: var(--text-muted); white-space: nowrap; }
 .lens-b:hover { color: var(--text-headline); }

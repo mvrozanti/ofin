@@ -21,8 +21,8 @@ const KEY = "ofin:ask:turns";
 const load = (): Turn[] => { try { return (JSON.parse(localStorage.getItem(KEY) || "[]") as Turn[]).map((t) => ({ ...t, status: t.status === "pronto" || t.status === "erro" ? t.status : "erro", error: t.status === "pronto" || t.status === "erro" ? t.error : "interrompido" })); } catch { return []; } };
 const save = (ts: Turn[]) => { try { localStorage.setItem(KEY, JSON.stringify(ts.slice(-30).map((t) => ({ ...t, result: t.result ? { ...t.result, rows: t.result.rows.slice(0, 200) } : t.result })))); } catch { /* full or private */ } };
 
-const SUGGESTIONS = [
-  "quanto gastei com delivery em 2026, mês a mês?",
+const suggestions = () => [
+  "quanto gastei com delivery em " + (K.closedMonth() || K.S.today).slice(0, 4) + ", mês a mês?",
   "qual foi o mês em que mais sobrou dinheiro?",
   "quanto paguei de aluguel por ano?",
   "quais os 10 maiores gastos dos últimos 3 meses?",
@@ -40,10 +40,17 @@ async function ask(body: Record<string, unknown>): Promise<{ ok: boolean; sql?: 
   }
 }
 
+/** The server refuses more than 12,000 characters of rows; a wide result sends fewer of them. */
+const SAMPLE_MAX = 11_000;
+/** Claude's sentence carries real amounts, so discreet mode masks them here. */
+const masked = (s: string) => (K.S.hide ? s.replace(/R\$\s?[\d.,]*\d(\s?(mil|milh(ão|ões)|k)\b)?/g, "R$ •••") : s);
+
 function sample(r: QueryResult) {
   const head = r.columns.join(" | ");
   const rows = r.rows.slice(0, 60).map((row) => row.map((v) => (typeof v === "number" ? String(Math.round(v * 100) / 100) : v === null ? "" : String(v)).slice(0, 80)).join(" | "));
-  return head + "\n" + rows.join("\n") + (r.rows.length > 60 ? "\n… (" + r.rows.length + " linhas no total)" : "");
+  let size = head.length, keep = 0;
+  while (keep < rows.length && size + rows[keep].length + 1 <= SAMPLE_MAX) { size += rows[keep].length + 1; keep++; }
+  return head + "\n" + rows.slice(0, keep).join("\n") + (r.rows.length > keep ? "\n… (" + r.rows.length + " linhas no total)" : "");
 }
 
 export default function Ask() {
@@ -81,7 +88,7 @@ export default function Ask() {
           <div className="ask-empty stack">
             <h2>Pergunte em português</h2>
             <p className="muted">O Claude do seu desktop lê só a pergunta e a descrição das tabelas, escreve uma consulta SQL, e o ofin roda a consulta aqui no navegador sobre os seus lançamentos. Ele não tem acesso a nada além do que você vê na resposta.</p>
-            <div className="ask-sugs">{SUGGESTIONS.map((s) => <button key={s} type="button" className="mv-chip is-sm" onClick={() => submit(s)}>{s}</button>)}</div>
+            <div className="ask-sugs">{suggestions().map((s) => <button key={s} type="button" className="mv-chip is-sm" onClick={() => submit(s)}>{s}</button>)}</div>
           </div>
         ) : turns.map((t) => (
           <article key={t.id} className="turn enter">
@@ -90,7 +97,7 @@ export default function Ask() {
               {t.status === "pensando" ? <div className="dim small ask-wait">o Claude está escrevendo a consulta…</div> : null}
               {t.status === "rodando" ? <div className="dim small ask-wait">rodando a consulta…</div> : null}
               {t.status === "resumindo" ? <div className="dim small ask-wait">escrevendo a resposta…</div> : null}
-              {t.answer ? <p className="turn-answer">{t.answer}</p> : null}
+              {t.answer ? <p className="turn-answer">{masked(t.answer)}</p> : null}
               {t.error ? <div className="notice is-err"><span className="mv-dot is-down" /><span>{t.error}</span></div> : null}
               {t.result ? <ResultView r={t.result} initialLimit={12} /> : null}
               {t.sql ? <details className="turn-sql"><summary>{t.why || "a consulta"}</summary><pre className="num">{t.sql}</pre></details> : null}
@@ -101,7 +108,7 @@ export default function Ask() {
         <div ref={end} />
       </div>
       <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); void submit(text); }}>
-        <textarea className="mv-input ask-input" rows={1} placeholder="ex.: quanto gastei com uber em 2025?" aria-label="sua pergunta" value={text} disabled={busy}
+        <textarea className="mv-input ask-input" rows={1} placeholder="ex.: quanto gastei com uber em 2025?" aria-label="sua pergunta" maxLength={1000} value={text} disabled={busy}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void submit(text); } }} />
         <button type="submit" className="mv-btn is-primary" disabled={busy || !text.trim()} aria-label="perguntar"><Icon name="send" /></button>
         {turns.length ? <button type="button" className="mv-btn is-ghost" disabled={busy} onClick={() => setTurns([])}>limpar</button> : null}

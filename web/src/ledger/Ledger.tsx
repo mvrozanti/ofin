@@ -7,6 +7,7 @@ import { Icon } from "../shell/icons.tsx";
 import { TxTable, newTableState } from "../ui/TxTable.tsx";
 import type { TableState } from "../ui/TxTable.tsx";
 import { MonthPivot } from "../questions/parts.tsx";
+import { anchorMonth, presetLabel } from "../questions/go.ts";
 import { openTx } from "./drawerStore.ts";
 import "./ledger.css";
 
@@ -17,7 +18,7 @@ function fromUrl(q: URLSearchParams): Filter {
   const raw = q.get("f");
   if (raw) { try { return JSON.parse(raw); } catch { /* fall through */ } }
   const F: Filter = { preset: q.get("q") || q.get("dark") || q.get("rule") ? "tudo" : "mes" };
-  if (F.preset === "mes") Object.assign(F, K.presetRange("mes", K.closedMonth()));
+  if (F.preset === "mes") Object.assign(F, K.presetRange("mes", anchorMonth()));
   if (q.get("q")) F.q = q.get("q") as string;
   if (q.get("dark")) F.dark = true;
   if (q.get("rule")) F.rule = +(q.get("rule") as string);
@@ -67,9 +68,11 @@ export default function Ledger() {
   useEffect(() => { const r = document.querySelector(".txt-table tr.is-cursor"); if (r) r.scrollIntoView({ block: "nearest" }); }, [cur]);
 
   const nF = (["q", "acc", "megas", "cats", "flows", "dark", "src"] as const).filter((k) => (Array.isArray(F[k]) ? (F[k] as unknown[]).length : F[k])).length + (F.rule != null ? 1 : 0) + (F.internal ? 1 : 0) + (F.sweep ? 1 : 0) + (F.comp ? 1 : 0);
-  const setPreset = (k: string) => { const r = K.presetRange(k, K.closedMonth()); setF({ ...F, preset: k, ...(k !== "custom" ? { from: r.from, to: r.to } : {}) }); };
+  // Periods count back from the month on screen; "tudo" runs to the newest transaction.
+  const anchor = F.to && K.closedMonths().includes(F.to.slice(0, 7)) ? F.to.slice(0, 7) : anchorMonth();
+  const setPreset = (k: string) => { const r = K.presetRange(k, anchor); setF({ ...F, preset: k, ...(k !== "custom" ? { from: r.from, to: r.to } : {}) }); };
   const toggleIn = (key: "acc" | "flows", v: string) => { const a = [...(F[key] || [])]; const i = a.indexOf(v); if (i < 0) a.push(v); else a.splice(i, 1); patch({ [key]: a }); };
-  const label = F.preset && F.preset !== "custom" ? K.presetRange(F.preset, K.closedMonth()).label : (F.from ? K.dLabel(F.from) : "início") + " → " + (F.to ? K.dLabel(F.to) : "hoje");
+  const label = F.preset && F.preset !== "custom" ? K.presetRange(F.preset, F.preset === "tudo" ? K.latestMonth() : anchor).label : (F.from ? K.dLabel(F.from) : "início") + " → " + (F.to ? K.dLabel(F.to) : "hoje");
   const csvText = csv ? K.csv(txs) : "";
   const pivotMonths = K.months().filter((m) => (!F.from || K.monthEnd(m) >= F.from) && (!F.to || m + "-01" <= F.to)).slice(-12);
 
@@ -81,7 +84,7 @@ export default function Ledger() {
           <input id="ledger-q" className="mv-input" type="search" placeholder="buscar descrição ou categoria… (/)" aria-label="buscar" value={qText} onChange={(e) => setQText(e.target.value)} />
         </div>
         <div className="mv-chips" role="group" aria-label="período">
-          {PRESETS.map((p) => <button key={p.k} type="button" className="mv-chip is-sm" aria-pressed={F.preset === p.k} onClick={() => setPreset(p.k)}>{p.label}</button>)}
+          {PRESETS.map((p) => <button key={p.k} type="button" className="mv-chip is-sm" aria-pressed={F.preset === p.k} onClick={() => setPreset(p.k)}>{presetLabel(p, anchor)}</button>)}
         </div>
         {F.preset === "custom" ? <span className="row"><input className="mv-input is-sm" type="date" aria-label="de" value={F.from || ""} onChange={(e) => patch({ from: e.target.value })} />→<input className="mv-input is-sm" type="date" aria-label="até" value={F.to || ""} onChange={(e) => patch({ to: e.target.value })} /></span> : null}
         <button type="button" className={"mv-btn is-sm" + (openFilters ? " is-primary" : "")} aria-expanded={openFilters} onClick={() => setOpenFilters((v) => !v)}>filtros{nF ? " (" + nF + ")" : ""}</button>

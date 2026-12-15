@@ -49,7 +49,9 @@ function snapshot(K: any) {
   out.coverage = clean(K.coverage());
   out.pending = clean(K.pending());
   out.docStatus = clean(K.docStatus().map((x: any) => ({ i: x.d.i, ok: x.r.ok, rows: x.r.rows, n: x.r.txs.length })));
-  out.confidence = Object.fromEntries(months.map((m: string) => [m, clean(K.confidence(m))]));
+  // The old kernel said "este mês"; the port names the month. Only that wording may differ.
+  const named = (t: string, m: string) => t.replace("sem extrato deste mês", "sem extrato de " + K.mLabel(m)).replace("falta o extrato deste mês:", "falta o extrato de " + K.mLabel(m) + ":").replace("no Itaú este mês (", "no Itaú em " + K.mLabel(m) + " (");
+  out.confidence = Object.fromEntries(months.map((m: string) => { const c = clean(K.confidence(m)); return [m, { ...c, issues: c.issues.map((i: any) => ({ ...i, t: named(i.t, m) })) }]; }));
   out.waterfall = Object.fromEntries(months.map((m: string) => [m, clean(K.waterfall(m))]));
   out.balanceSeries = clean(K.balanceSeries());
   out.loans = clean(K.loansOpen());

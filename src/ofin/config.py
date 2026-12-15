@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,7 +20,7 @@ class Settings(BaseSettings):
     forwarded_host: str = "ofin.mvr.ac"
     auth_cache_ttl: int = 30
     auth_portal: str = "https://auth.mvr.ac"
-    ask_url: str = ""
+    ask_url: str = Field(default="", validation_alias=AliasChoices("OFIN_ASK_URL", "ASK_URL"))
 
 
 @lru_cache

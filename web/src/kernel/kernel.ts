@@ -607,11 +607,11 @@ export function createKernel() {
     const c = monthCov(m);
     const a = agg(m);
     const issues: Issue[] = [];
-    if (!c) issues.push({ sev: "err", k: "sem_extrato", t: "sem extrato deste mês" });
-    else if (c.miss.some((x) => x.k === "extrato")) issues.push({ sev: "err", k: "cobertura", t: "falta o extrato deste mês: os totais vão mudar" });
+    if (!c) issues.push({ sev: "err", k: "sem_extrato", t: "sem extrato de " + mLabel(m) });
+    else if (c.miss.some((x) => x.k === "extrato")) issues.push({ sev: "err", k: "cobertura", t: "falta o extrato de " + mLabel(m) + ": os totais vão mudar" });
     else if (!c.complete) issues.push({ sev: "info", k: "cobertura", t: "os totais estão fechados (vêm do extrato); só as categorias do cartão estão incompletas: " + covReason(c) });
     if (a.salaryOwn > 0) issues.push({ sev: "info", k: "salario_provavel", t: moneyK(a.salaryOwn) + " de salário chegaram por PIX da sua conta em outro banco" });
-    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou no Itaú este mês (" + moneyK(a.entrouP + a.rendP) + "), então 'sobrou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + moneyK(a.ambIn) + " vieram da sua conta em outro banco" : "") });
+    if (a.noIncome) issues.push({ sev: "warn", k: "sem_renda", t: "quase nada entrou no Itaú em " + mLabel(m) + " (" + moneyK(a.entrouP + a.rendP) + "), então 'sobrou' e a taxa não dizem nada" + (a.ambIn > 1000 ? "; " + moneyK(a.ambIn) + " vieram da sua conta em outro banco" : "") });
     if (a.darkN) issues.push({ sev: a.dark > 1000 ? "warn" : "info", k: "sem_destino", t: pl(a.darkN, "gasto sem categoria", "gastos sem categoria") + " somando " + moneyK(a.dark) });
     if (a.investido > 0) issues.push({ sev: "info", k: "investido", t: moneyK(a.investido) + " foram pra investimentos (cripto, corretora ou sua conta em outro banco)" });
     const wf = waterfall(m);

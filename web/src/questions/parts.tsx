@@ -28,6 +28,7 @@ export function MonthEquation({ m }: { m: string }) {
   const pinc = prev.entrouP + prev.rendP;
   const delta = (cur: number, p: number) => p ? <span className={cur >= p ? "pos" : "neg"}>{(cur >= p ? "▲ " : "▼ ") + K.moneyK(Math.abs(cur - p)) + " vs " + K.mLabel(K.prevM(m))}</span> : null;
   const b = K.balance(m);
+  if (!b) return null;
   const ok = b && b.open != null && b.close != null ? Math.abs(b.close - b.open - a.saldoVar) < 0.01 : null;
   const open = K.loansOpen(K.monthEnd(m));
   return (
@@ -37,16 +38,16 @@ export function MonthEquation({ m }: { m: string }) {
         F={{ ...r0, flows: ["salario", "salario_conta_sua", "renda_outra", "rendimento"], internal: true }} />
       <Op c="=" />
       <Tile label="gastou" value={K.money(a.gastou)} tone="neg" sub={"conta " + K.moneyK(a.gastoConta) + " + fatura paga " + K.moneyK(a.faturaPaga)}
-        how={"o que saiu da conta pra gastar: débitos da conta (sem transferências entre suas contas e sem o CDB automático) + a fatura do cartão paga neste mês (" + K.money(a.faturaPaga) + "). As compras feitas no cartão neste mês (" + K.money(a.card) + " até agora) entram quando a fatura delas for paga; o detalhe por categoria fica em 'pra onde foi o dinheiro'."}
+        how={"o que saiu da conta pra gastar: débitos da conta (sem transferências entre suas contas e sem o CDB automático) + a fatura do cartão paga em " + K.mLabel(m) + " (" + K.money(a.faturaPaga) + "). As compras feitas no cartão em " + K.mLabel(m) + " (" + K.money(a.card) + ") entram quando a fatura delas for paga; o detalhe por categoria fica em 'pra onde foi o dinheiro'."}
         F={{ ...r0, flows: ["gasto", "fatura_paga"], internal: true, acc: ["conta"] }} />
       <Op c={invBack ? "−" : "+"} />
       <Tile label={invBack ? "voltou dos investimentos" : "investiu"} value={K.money(Math.abs(a.investLiq))} tone={invBack ? "pos" : "inv"} sub={back ? "foi " + K.moneyK(a.investido) + " · voltou " + K.moneyK(back) : "nada voltou"}
-        how={"o que foi pra investimentos (cripto, corretora, sua conta em outro banco) menos o que voltou de lá." + (invBack ? " Neste mês voltou mais do que foi." : "")}
+        how={"o que foi pra investimentos (cripto, corretora, sua conta em outro banco) menos o que voltou de lá." + (invBack ? " Em " + K.mLabel(m) + " voltou mais do que foi." : "")}
         F={{ ...r0, flows: ["cripto", "corretora", "conta_sua_saida", "voltou", "conta_sua_entrada"], internal: true }} />
       {a.emprestou || a.devolveram ? <>
         <Op c={loanBack ? "−" : "+"} />
         <Tile label={loanBack ? "te devolveram" : "emprestou"} value={K.money(Math.abs(a.emprestLiq))} tone={loanBack ? "pos" : "inv"} sub={open.length ? "a receber: " + open.map((p) => K.catLabel("emprestimo", p.who) + " " + K.moneyK(p.open)).join(", ") : "nada a receber"}
-          how="dinheiro que você emprestou neste mês menos o que te devolveram. Não é gasto: é dinheiro que alguém te deve." F={{ ...r0, flows: ["emprestou", "devolveram"], internal: true }} />
+          how={"dinheiro que você emprestou em " + K.mLabel(m) + " menos o que te devolveram. Não é gasto: é dinheiro que alguém te deve."} F={{ ...r0, flows: ["emprestou", "devolveram"], internal: true }} />
       </> : null}
       <Op c="+" />
       <Tile label="saldo da conta" value={K.money(a.saldoVar, { sign: true })} tone={a.saldoVar >= 0 ? "pos" : "neg"}
@@ -62,15 +63,13 @@ export function MonthAlerts({ m }: { m: string }) {
   const out: ReactNode[] = [];
   if (a.ambIn >= 500) out.push(K.money(a.ambIn) + " chegaram por PIX da sua conta em outro banco. Contei como dinheiro voltando dos investimentos, não como renda.");
   const early = K.txOfMonth(m).filter((t) => t.m === "moradia" && t.cm !== m), prior = K.txOfComp(m).filter((t) => t.m === "moradia" && !t.d.startsWith(m));
-  for (const t of early) out.push("o aluguel de " + K.mLabel(t.cm) + " (" + K.moneyK(-t.a) + ") foi pago adiantado em " + K.dShort(t.d) + ": sai do saldo deste mês, mas conta em moradia de " + K.mLabel(t.cm) + ".");
-  for (const t of prior) out.push("o aluguel deste mês foi pago em " + K.dLabel(t.d) + ", no mês anterior: conta aqui em moradia, mas saiu do saldo de " + K.mLabel(t.d.slice(0, 7)) + ".");
+  for (const t of early) out.push("o aluguel de " + K.mLabel(t.cm) + " (" + K.moneyK(-t.a) + ") foi pago adiantado em " + K.dShort(t.d) + ": sai do saldo de " + K.mLabel(m) + ", mas conta em moradia de " + K.mLabel(t.cm) + ".");
+  for (const t of prior) out.push("o aluguel de " + K.mLabel(m) + " foi pago em " + K.dLabel(t.d) + ", no mês anterior: conta aqui em moradia, mas saiu do saldo de " + K.mLabel(t.d.slice(0, 7)) + ".");
   if (a.salaryOwn > 0) {
     const own = K.txOfMonth(m).filter((t) => t.flowP === "salario_conta_sua");
     const mid = own.some((t) => Math.abs(+t.d.slice(8) - 15) <= 2), end = own.some((t) => Math.abs(+t.d.slice(8) - 15) > 2);
     out.push(K.money(a.salaryOwn) + " chegaram por PIX da sua conta em outro banco perto " + (mid && end ? "do dia 15 e do fim do mês" : mid ? "do dia 15" : "do fim do mês") + ": contei como salário.");
   }
-  const c = K.monthCov(m);
-  if (c && c.miss.some((x) => x.k === "extrato")) out.push("O extrato deste mês ainda não chegou: estes números vão mudar.");
   if (!out.length) return null;
   return <div className="stack">{out.map((x, i) => <div key={i} className="notice"><span className="mv-dot" /><span>{x}</span></div>)}</div>;
 }
@@ -122,7 +121,7 @@ export function Inbox({ m, limit }: { m: string | null; limit?: number }) {
   useKernel();
   const [done, setDone] = useState(loadDone);
   const items = inboxItems(m, done);
-  const later = (id: string) => { const s = new Set(done); s.add(id); setDone(s); saveDone(s); };
+  const later = (id: string) => { const s = new Set(done); s.add(id); setDone(s); saveDone(s); K.emit("inbox"); };
   if (!items.length) return <div className="notice"><span className="mv-dot is-ok" /><span>nada pendente{m ? " em " + K.mLabel(m) : ""}.</span></div>;
   return (
     <div className="inbox">
@@ -136,7 +135,7 @@ export function Inbox({ m, limit }: { m: string | null; limit?: number }) {
           </div>
         </article>
       ))}
-      {done.size ? <button type="button" className="mv-btn is-sm is-ghost" onClick={() => { setDone(new Set()); saveDone(new Set()); }}>mostrar os adiados ({done.size})</button> : null}
+      {done.size ? <button type="button" className="mv-btn is-sm is-ghost" onClick={() => { setDone(new Set()); saveDone(new Set()); K.emit("inbox"); }}>mostrar os adiados ({done.size})</button> : null}
     </div>
   );
 }
@@ -149,7 +148,7 @@ export function CloseChecklist({ m }: { m: string }) {
     { done: !!(c && c.complete), t: c && c.complete ? (na ? "o extrato está no ofin · sem fatura de cartão nesse período" : "extrato e as duas faturas estão no ofin") : "baixar: " + (c ? c.miss.map((x) => x.k === "extrato" ? "extrato de " + K.mLabel(x.m) : "fatura que fecha em " + K.mLabel(x.m)).join(", ") : "extrato"),
       act: c && !c.complete ? <Popover label="como" className="mv-btn is-sm is-ghost"><PendingBox /></Popover> : null },
     { done: !a.darkN, t: a.darkN ? K.pl(a.darkN, "gasto sem categoria", "gastos sem categoria") + " (" + K.moneyK(a.dark) + ")" : "todo gasto tem categoria", act: a.darkN ? <button type="button" className="mv-btn is-sm" onClick={() => openTx(a.uncategorizedTx[0].id)}>categorizar</button> : null },
-    { done: docs.length > 0 && docs.every((x) => x.r.ok), t: !docs.length ? "nenhum PDF deste mês ainda" : docs.some((x) => !x.r.ok) ? K.pl(docs.filter((x) => !x.r.ok).length, "documento não confere", "documentos não conferem") + " com o PDF" : "os PDFs do mês conferem",
+    { done: docs.length > 0 && docs.every((x) => x.r.ok), t: !docs.length ? "nenhum PDF de " + K.mLabel(m) + " ainda" : docs.some((x) => !x.r.ok) ? K.pl(docs.filter((x) => !x.r.ok).length, "documento não confere", "documentos não conferem") + " com o PDF" : "os PDFs do mês conferem",
       act: docs.some((x) => !x.r.ok) ? <button type="button" className="mv-btn is-sm is-ghost" onClick={() => openDoc((docs.find((x) => !x.r.ok) as { d: { id: string } }).d.id)}>abrir</button> : null },
     { done: wf.residual === 0, t: wf.residual === 0 ? "o mês fecha com o saldo do extrato" : wf.residual == null ? "sem extrato, não dá pra conferir o saldo" : "o mês não fecha com o saldo do extrato (diferença de " + K.money(wf.residual) + ")", act: null },
   ];
@@ -230,7 +229,7 @@ export function PlanRows({ m }: { m: string }) {
   const rows = [
     { k: "btc", label: "investimentos (cripto, corretora, outro banco)", plan: pl.btc, real: a.investLiq as number | null, note: "o que foi pra investimentos menos o que voltou", inv: false },
     { k: "cdb", label: "CDB", plan: pl.cdb, real: guardado, note: "quanto o saldo do Itaú mudou no mês", inv: false },
-    { k: "rent", label: "aluguel", plan: pl.rent, real: rent as number | null, note: rent ? "o aluguel deste mês, mesmo se pago adiantado no fim do mês anterior" : "nenhum aluguel deste mês passou pelo Itaú", inv: true },
+    { k: "rent", label: "aluguel", plan: pl.rent, real: rent as number | null, note: rent ? "o aluguel de " + K.mLabel(m) + ", mesmo se pago adiantado no fim do mês anterior" : "nenhum aluguel de " + K.mLabel(m) + " passou pelo Itaú", inv: true },
   ];
   const latest = m === K.closedMonth();
   const exM = [...K.coverage().ex.keys()].sort().pop();
@@ -238,7 +237,8 @@ export function PlanRows({ m }: { m: string }) {
   const itau = lb && lb.close != null ? lb.close : null;
   const snaps = K.S.snaps;
   const total = (itau || 0) + snaps.reduce((x, s) => x + s.v, 0);
-  const floorOk = pl.floor ? (latest ? total : b && b.close != null ? b.close : 0) >= pl.floor : null;
+  const held = latest ? total : b ? b.close : null;
+  const floorOk = pl.floor && held != null ? held >= pl.floor : null;
   const back = a.voltou + a.ambIn;
   return (
     <div className="plan">
@@ -266,7 +266,7 @@ export function PlanRows({ m }: { m: string }) {
         </div>
       )}
       {latest ? <SnapEdit /> : null}
-      <div className="notice"><span className={"mv-dot " + (back > 0 ? "is-warn" : "is-ok")} /><span>{back > 0 ? K.moneyK(back) + " voltaram dos investimentos este mês." : "nada voltou dos investimentos este mês."}</span></div>
+      <div className="notice"><span className={"mv-dot " + (back > 0 ? "is-warn" : "is-ok")} /><span>{back > 0 ? K.moneyK(back) + " voltaram dos investimentos em " + K.mLabel(m) + "." : "nada voltou dos investimentos em " + K.mLabel(m) + "."}</span></div>
       {[pl.cdb, pl.btc, pl.rent, pl.floor].some((x) => x == null) ? <div className="dim small">metas sem valor ficam sem barra: defina em 'editar metas'.</div> : null}
     </div>
   );
@@ -299,7 +299,8 @@ export function PlanSettings() {
   const f = (k: "btc" | "cdb" | "rent" | "floor" | "fireMonthly", l: string) => (
     <label className="mv-field" key={k}><span className="mv-label">{l}</span>
       <input className="mv-input is-sm" type="number" step={100} min={0} placeholder="sem meta" defaultValue={pl[k] == null ? "" : String(pl[k])}
-        onChange={async (e) => { const val = e.target.value === "" ? null : +e.target.value; const r = await K.savePlan({ [k]: val }); if (r.ok) showToast("meta salva"); else showToast(r.why || "erro", "err"); }} disabled={K.S.lock} />
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+        onBlur={async (e) => { const val = e.target.value === "" ? null : +e.target.value; if (val === (pl[k] ?? null)) return; const r = await K.savePlan({ [k]: val }); if (r.ok) showToast("meta salva"); else showToast(r.why || "erro", "err"); }} disabled={K.S.lock} />
     </label>
   );
   return <div className="plan-settings">{f("btc", "investir por mês")}{f("cdb", "CDB por mês")}{f("rent", "aluguel")}{f("floor", "saldo mínimo")}{f("fireMonthly", "custo de vida por mês")}</div>;
@@ -309,7 +310,7 @@ export function Paychecks({ m, withGoal }: { m: string; withGoal: boolean }) {
   useKernel();
   const pl = K.S.plan;
   const pays = K.txOfMonth(m).filter((t) => (t.flowP === "salario" || t.flowP === "salario_conta_sua") && t.a > 1000);
-  if (!pays.length) return <p className="dim small">nenhum salário acima de R$ 1.000 neste mês.</p>;
+  if (!pays.length) return <p className="dim small">nenhum salário acima de R$ 1.000 em {K.mLabel(m)}.</p>;
   return (
     <div className="pays">
       {pays.map((t) => {

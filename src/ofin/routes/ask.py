@@ -16,6 +16,7 @@ router = APIRouter()
 MAX_QUESTION = 1_000
 MAX_SCHEMA = 20_000
 MAX_ROWS = 12_000
+WRITES = re.compile(r"(?i)\b(insert\s+(or\s+\w+\s+)?into|replace\s+into|update\s+\w+\s+set|delete\s+from|drop|alter|create|attach|pragma)\b")
 
 SQL_SYSTEM = """Você ajuda uma pessoa a entender as próprias finanças consultando um banco SQLite com os lançamentos dela (conta corrente do Itaú, cartão de crédito e vale-refeição), já classificados.
 
@@ -71,6 +72,8 @@ def parse_plan(raw: str) -> tuple[str | None, str]:
         sql = str(sql).strip().rstrip(";").strip()
         if not re.match(r"(?is)^(select|with)\b", sql):
             raise ValueError("a consulta não começa com SELECT ou WITH")
+        if WRITES.search(re.sub(r"'(?:[^']|'')*'", "''", sql)):
+            raise ValueError("a consulta tenta escrever")
     return sql or None, why
 
 

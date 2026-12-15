@@ -7,7 +7,7 @@ import { Info } from "../ui/Popover.tsx";
 import { TxTable } from "../ui/TxTable.tsx";
 import { GROUPS, QUESTIONS, byId } from "./registry.tsx";
 import type { Ctx, Question } from "./registry.tsx";
-import { showTx } from "./go.ts";
+import { presetLabel, showTx, viewMonth } from "./go.ts";
 import "./questions.css";
 
 type View = "resumo" | "meses" | "lancamentos";
@@ -27,7 +27,11 @@ export default function QuestionsSection() {
   const period = route.q.get("p") || "12m";
   const view: View = (route.q.get("v") as View) || readView()[q.id] || "resumo";
   const pr = K.presetRange(period, m);
-  const ctx: Ctx = { m, from: pr.from, to: pr.to, periodLabel: period === "mes" ? K.mLong(m) : period === "tudo" ? "todo o histórico" : pr.label, months };
+  const ctx: Ctx = { m, from: pr.from, to: pr.to || K.monthEnd(latest), periodLabel: period === "mes" ? K.mLong(m) : period === "tudo" ? "todo o histórico" : pr.label, months };
+
+  useEffect(() => { viewMonth(m); }, [m]);
+  // On a phone the list is one scrolling row: keep the open question in sight.
+  useEffect(() => { document.querySelector(".qs-item.is-on")?.scrollIntoView({ block: "nearest", inline: "center" }); }, [q.id]);
 
   const openQ = (next: Question) => {
     const qs = new URLSearchParams();
@@ -102,7 +106,7 @@ export default function QuestionsSection() {
         </header>
         {q.scope === "period" ? (
           <div className="mv-chips qcard-period" role="group" aria-label="período">
-            {PERIODS.map((p) => <button key={p.k} type="button" className="mv-chip is-sm" aria-pressed={period === p.k} onClick={() => setParam("p", p.k)}>{p.label}</button>)}
+            {PERIODS.map((p) => <button key={p.k} type="button" className="mv-chip is-sm" aria-pressed={period === p.k} onClick={() => setParam("p", p.k)}>{presetLabel(p, m)}</button>)}
             <span className="dim small qcard-pl">{pr.label}</span>
           </div>
         ) : null}
